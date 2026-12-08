@@ -1,18 +1,36 @@
 #!/usr/bin/env python3
 """routing-source.json (v2rayN 格式) + node.json + settings.json + mode -> config.json"""
-import json, os
 
+import io
+import json
+import os
+
+
+def load(path):
+    with io.open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read(path):
+    with io.open(path, encoding="utf-8") as fh:
+        return fh.read().strip()
+
+
+def dump(obj, path):
+    with io.open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(obj, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
 d = os.path.dirname(os.path.abspath(__file__))
-n = json.load(open(os.path.join(d, "node.json")))
+n = load(os.path.join(d, "node.json"))
 settings = {"ads": True, "cn_direct": True}
 if os.path.exists(os.path.join(d, "settings.json")):
     try:
-        settings.update(json.load(open(os.path.join(d, "settings.json"))))
+        settings.update(load(os.path.join(d, "settings.json")))
     except Exception:
         pass
 mode = "rule"
 if os.path.exists(os.path.join(d, "mode.txt")):
-    mode = open(os.path.join(d, "mode.txt")).read().strip() or "rule"
+    mode = read(os.path.join(d, "mode.txt")) or "rule"
 
 SRC = os.path.join(d, "routing-source.json")
 LEGACY = os.path.join(d, "rules.json")
@@ -50,9 +68,9 @@ def wanted(r):
 
 
 if os.path.exists(SRC):
-    rules = [r for r in convert(json.load(open(SRC))) if wanted(r)]
+    rules = [r for r in convert(load(SRC)) if wanted(r)]
 else:
-    rules = json.load(open(LEGACY)).get("rules", [])
+    rules = load(LEGACY).get("rules", [])
 
 summary = [{"remark": r.get("_remark", ""), "tag": r["outboundTag"],
             "count": r.get("_count", len(r.get("domain", [])) + len(r.get("ip", [])))}
@@ -132,6 +150,6 @@ cfg = {
         {"tag": "block", "protocol": "blackhole", "settings": {"response": {"type": "http"}}}],
     "routing": routing}
 
-json.dump(cfg, open(os.path.join(d, "config.json"), "w"), indent=2, ensure_ascii=False)
-json.dump(summary, open(os.path.join(d, "rules-active.json"), "w"), indent=2, ensure_ascii=False)
+dump(cfg, os.path.join(d, "config.json"))
+dump(summary, os.path.join(d, "rules-active.json"))
 print("[OK] config.json  mode=%s  rules=%d" % (mode, len(rules)))

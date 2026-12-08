@@ -65,6 +65,10 @@ def core_pid():
 def start_core():
     if core_pid():
         return True, "already running"
+    if not os.path.exists(CONFIG):
+        sh(["python3", os.path.join(BASE, "make-config.py")], 15)
+        if not os.path.exists(CONFIG):
+            return False, "config.json missing and make-config.py produced nothing"
     rc, out = sh([XRAY, "run", "-test", "-c", CONFIG], 15)
     if "Configuration OK" not in out:
         return False, out[-400:]
