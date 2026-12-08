@@ -1,0 +1,9 @@
+﻿blank_issues_enabled: true
+contact_links:
+  - name: The debugging log this repo came from
+    url: https://github.com/lvsun080403/xary/blob/main/docs/session-log.zh-CN.md
+    about: Every trap listed in troubleshooting.md was hit and fixed in this log first.
+  - name: Xray-core documentation
+    url: https://xtls.github.io/
+    about: Config field semantics, protocol parameters, and core releases.
+

@@ -1,0 +1,71 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python syntax
+        run: |
+          set -e
+          find mac tools -name '*.py' -print0 | xargs -0 -n1 python -m py_compile
+          echo "python ok"
+
+      - name: JSON parses
+        run: |
+          set -e
+          python - <<'PY'
+          import json, pathlib
+          files = list(pathlib.Path('.').rglob('*.json'))
+          for p in files:
+              if 'node_modules' in p.parts:
+                  continue
+              json.loads(p.read_text(encoding='utf-8'))
+          print(f"{len(files)} json files parse")
+          PY
+
+      - name: Shell syntax
+        run: |
+          set -e
+          for f in mac/build-app.sh mac/runtime/*.sh; do
+            bash -n "$f" && echo "ok $f"
+          done
+
+      - name: PowerShell syntax
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem win/scripts/*.ps1 | ForEach-Object {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" }; $bad = 1 }
+            else { Write-Host "ok $($_.Name)" }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Relative links
+        run: python tools/check_links.py .
+
+      # Routing tables legitimately contain public resolver IPs, so only prose and the
+      # example configs are scanned. Reserved ranges (RFC 5737) plus 127/0.0.0.0 are the
+      # only literals allowed to appear there.
+      - name: No real endpoint slipped in
+        run: |
+          set -e
+          targets=$(ls *.md docs/*.md mac/README.md win/README.md mac/runtime/README.md \
+                       mac/runtime/*.example.json win/scripts/*.ps1 mac/source/*.py 2>/dev/null || true)
+          bad=$(grep -hoE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' $targets \
+                | grep -vE '^(203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|127\.0\.0\.1$|0\.0\.0\.0$|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)' \
+                | sort -u || true)
+          if [ -n "$bad" ]; then echo "non-reserved IPv4 literals in prose:"; echo "$bad"; exit 1; fi
+          echo "prose only uses reserved example addresses"

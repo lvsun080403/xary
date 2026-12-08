@@ -1,0 +1,129 @@
+# macOS — XaryNative.app
+
+Swift/AppKit shell + a stdlib-only Python panel. The app is the *only* thing you double-click;
+everything it needs lives inside `Contents/Resources/runtime/`.
+
+```
+XaryNative.app/Contents/
+├─ MacOS/Xary                 compiled Swift shell (main.swift)
+├─ Resources/AppIcon.icns
+└─ Resources/runtime/
+   ├─ xray                    Xray 26.11.9, arm64
+   ├─ geoip.dat geosite.dat
+   ├─ node.json nodes.json    node(s)
+   ├─ routing-source.json     routing source (v2rayN RoutingItem shape)
+   ├─ rules-active.json       converted rules, what the panel lists
+   ├─ make-config.py          node + rules + settings + mode → config.json
+   ├─ panel/server.py         panel backend :2080 (stdlib only)
+   ├─ panel/index.html        panel UI
+   ├─ settings.json mode.txt  toggles / routing mode
+   └─ start.sh stop.sh status.sh service.sh
+```
+
+## Install
+
+```bash
+xattr -dr com.apple.quarantine ~/Applications/XaryNative.app
+chmod +x ~/Applications/XaryNative.app/Contents/Resources/runtime/xray
+open ~/Applications/XaryNative.app
+```
+
+Gatekeeper blocks an unsigned bundle whose `xray` lost its execute bit during unzip. Both
+commands above are consequences of that, not optional polish.
+
+## Node formats
+
+`node.json` is a single node. `make-config.py` picks the outbound branch by fields, not by a flag:
+
+| Node | Required fields | Generated outbound |
+|---|---|---|
+| VLESS + REALITY | `address port uuid publicKey shortId serverName` (+ `flow fingerprint spiderX`) | `vless` / `tcp` / `reality` |
+| VLESS + WS + TLS | `address port uuid serverName`, `transport:"ws"`, `path`, `host` — **`flow` must be empty** | `vless` / `ws` / `tls` |
+| Hysteria2 | `address port auth`, `type:"hysteria2"` (+ `obfsPassword`, `certSha256`) | `hysteria` / `version:2` / `tls` |
+
+```json
+{
+  "type": "vless", "name": "LA-REALITY",
+  "address": "203.0.113.10", "port": 443,
+  "uuid": "00000000-0000-4000-8000-000000000000",
+  "publicKey": "PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER000",
+  "shortId": "000000", "serverName": "www.cloudflare.com",
+  "spiderX": "/", "fingerprint": "chrome", "flow": "xtls-rprx-vision",
+  "socksPort": 10809, "httpPort": 10810
+}
+```
+
+`nodes.json` is a list of the same objects; the panel switches between them and re-runs
+`make-config.py` on every switch. `POST /api/node {"link":"vless://…"}` appends one by parsing a
+share link (`vless://` and `hysteria2://` / `hy2://` are understood).
+
+## Regenerate by hand
+
+```bash
+cd ~/Applications/XaryNative.app/Contents/Resources/runtime
+python3 make-config.py                       # writes config.json + rules-active.json
+./xray run -test -c config.json              # expect: Configuration OK.
+```
+
+`config.json` is a build artifact. Editing it is how you lose a change on the next toggle — edit
+`node.json` / `routing-source.json` / `settings.json` / `mode.txt` instead.
+
+| Input | Effect |
+|---|---|
+| `settings.json {"ads":false}` | drop rules whose `Remarks` contains `广告` |
+| `settings.json {"cn_direct":false}` | drop rules whose `Remarks` contains `中国` or `国内` |
+| `mode.txt` = `rule` | 13-group table, `domainStrategy: IPIfNonMatch`, fallback `tcp,udp → proxy` |
+| `mode.txt` = `global` | one rule: everything → `proxy` |
+| `mode.txt` = `direct` | one rule: everything → `direct` |
+
+## Panel contract
+
+`http://127.0.0.1:2080`, loopback only, no auth.
+
+```
+GET  /api/status          pid, ports, proxy state, uplink/downlink, exit ip/loc
+GET  /api/log?n=60        tail of xray.log
+GET  /api/latency         min of 3 TCP handshakes to node.json address:port
+POST /api/core            {"action":"start"|"stop"|"restart"}
+POST /api/proxy           {"action":"on"|"off"}
+POST /api/mode            {"mode":"rule"|"global"|"direct"}
+POST /api/node            {"link":"vless://…"} or {"index":1}
+POST /api/settings        {"ads":bool,"cn_direct":bool,"autostart":bool}
+POST /api/node/delete     {"index":1}
+POST /api/quit            stop core, proxy off, exit panel
+```
+
+Every `core` / `mode` / `node` / `settings` call re-runs `make-config.py` first, then
+`xray run -test`, then starts the process, then waits up to 9 s for `10809` via `nc -z`.
+`/api/latency` measures a **TCP handshake**, so a REALITY node that handshakes but rejects
+still looks fast — it is a reachability probe, not a health check.
+
+## CLI instead of the app
+
+```bash
+./start.sh      # core only, no panel, no system proxy
+./stop.sh
+./status.sh     # pid, ports, last 20 log lines
+./service.sh    # usage: service.sh start|stop|restart|status
+```
+
+These are the same operations the panel performs, minus the HTTP layer — useful over SSH or when
+the panel itself is the thing that is broken.
+
+## Build from source
+
+```bash
+./build-app.sh            # swiftc main.swift → XaryNative.app skeleton + runtime copy
+```
+
+`build-app.sh` compiles `source/main.swift`, writes `Info.plist`, copies `runtime/`, and ad-hoc
+signs (`codesign --force --deep --sign -`). It reproduces the shipped structure; the shipped
+bundle was built this way on Apple silicon. Intel is untested — the bundled `xray` is arm64 only.
+
+## What breaks, and why
+
+`docs/troubleshooting.md` has the full table. The three that cost the most time:
+
+1. `protocol: "hysteria2"` → *unknown config id*. Xray 26.11 calls it `hysteria` with `settings.version: 2`.
+2. WebSocket + REALITY → handshake fails. WS nodes need `security: tls` and an **empty `flow`**.
+3. `curl` against the tunnel without `--http1.1` → `400`. HTTP/2 does not do `Upgrade`, so the probe lies.

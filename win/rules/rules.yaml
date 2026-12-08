@@ -1,0 +1,141 @@
+# ============================================================
+# Xary 分流规则（YAML 可读版）
+# 这是规则文档，给人看的；Xray 内核实际读的是同目录的 rules.json
+# 两者内容一一对应，改规则时改 rules.yaml，再把改动同步到 rules.json
+# ============================================================
+
+strategy:
+  domain: IPIfNonMatch        # 域名没命中时，解析成 IP 再判一次（geoip:cn）
+  order: first-match-wins     # 自上而下，命中即停
+
+# ------------------------------------------------------------
+# 1. 拦截：广告与跟踪
+# ------------------------------------------------------------
+block:
+  - geosite:category-ads-all
+
+# ------------------------------------------------------------
+# 2. 直连：局域网 / 私有地址
+# ------------------------------------------------------------
+direct_private:
+  - geoip:private
+
+# ------------------------------------------------------------
+# 3. 代理：AI 与开发工具（放在最前，避免被后面的国内规则误伤）
+# ------------------------------------------------------------
+proxy_ai:
+  - domain:openai.com
+  - domain:chatgpt.com
+  - domain:chat.com
+  - domain:oaistatic.com
+  - domain:oaiusercontent.com
+  - domain:sora.com
+  - domain:anthropic.com
+  - domain:claude.ai
+  - domain:perplexity.ai
+  - domain:poe.com
+  - domain:midjourney.com
+  - domain:huggingface.co
+  - domain:openrouter.ai
+  - domain:mistral.ai
+  - domain:together.ai
+  - domain:groq.com
+  - domain:x.ai
+  - domain:cursor.com
+  - domain:cursor.sh
+  - domain:gemini.google.com
+  - domain:copilot.microsoft.com
+  - domain:githubcopilot.com
+
+# ------------------------------------------------------------
+# 4. 代理：常见外网平台
+# ------------------------------------------------------------
+proxy_global:
+  - geosite:google
+  - geosite:youtube
+  - geosite:twitter
+  - geosite:facebook
+  - geosite:instagram
+  - geosite:telegram
+  - geosite:netflix
+  - geosite:spotify
+  - geosite:github
+  - geosite:reddit
+  - geosite:disney
+  - geosite:twitch
+  - geosite:discord
+  - geosite:whatsapp
+  - geosite:tiktok
+  - geosite:paypal
+  - geosite:cloudflare
+  - geosite:amazon
+  - geosite:ebay
+  - geosite:bing
+
+# ------------------------------------------------------------
+# 5. 直连：国内视频 / 电商 / 社交（显式列表，防 geosite 库滞后）
+# ------------------------------------------------------------
+direct_cn_explicit:
+  - domain:bilibili.com
+  - domain:hdslb.com
+  - domain:bilivideo.com
+  - domain:biliapi.net
+  - domain:iqiyi.com
+  - domain:qiyipic.com
+  - domain:iqiyiimg.com
+  - domain:youku.com
+  - domain:tudou.com
+  - domain:qq.com
+  - domain:gtimg.com
+  - domain:qpic.cn
+  - domain:douyin.com
+  - domain:douyinvod.com
+  - domain:ixigua.com
+  - domain:kuaishou.com
+  - domain:mgtv.com
+  - domain:sohu.com
+  - domain:le.com
+  - domain:pptv.com
+  - domain:acfun.cn
+  - domain:huya.com
+  - domain:douyu.com
+  - domain:taobao.com
+  - domain:tmall.com
+  - domain:jd.com
+  - domain:pinduoduo.com
+  - domain:meituan.com
+  - domain:alipay.com
+  - domain:weixin.qq.com
+  - domain:wechat.com
+  - domain:163.com
+  - domain:126.net
+  - domain:zhihu.com
+  - domain:weibo.com
+  - domain:csdn.net
+  - domain:aliyun.com
+  - domain:alicdn.com
+  - domain:bdstatic.com
+  - domain:baidu.com
+  - domain:steamchina.com
+  - domain:gitee.com
+  - domain:cnblogs.com
+  - domain:51cto.com
+
+# ------------------------------------------------------------
+# 6. 直连：游戏（避免国服游戏走代理抬高延迟）
+#    注意：系统代理模式下游戏本就不走代理，只有 TUN 模式才需要这条
+# ------------------------------------------------------------
+direct_games:
+  - geosite:category-games
+
+# ------------------------------------------------------------
+# 7. 直连：国内站点兜底（域名库 + IP 库双重判定）
+# ------------------------------------------------------------
+direct_cn:
+  - geosite:cn
+  - geoip:cn
+
+# ------------------------------------------------------------
+# 8. 兜底：其余全部走代理
+# ------------------------------------------------------------
+final: proxy

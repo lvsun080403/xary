@@ -1,0 +1,71 @@
+# Desensitization
+
+This repository ships **no usable endpoint**. Every address below is either a reserved
+documentation range or an explicit placeholder. The rule is simple: a value that could let someone
+else connect to a server does not enter the repo, the Release asset, or a commit message.
+
+## Substitution table
+
+| Real value | Placeholder | Why this one |
+|---|---|---|
+| server IPv4 | `203.0.113.10` | TEST-NET-3 (RFC 5737), never routable |
+| domain | `sub.example.com`, `example.com` | RFC 2606 reserved |
+| UUID | `00000000-0000-4000-8000-000000000000` | valid v4 UUID shape, all-zero body |
+| REALITY public key | `PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER000` | keeps the 44-char base64url shape |
+| shortId | `000000` / `0000` | hex, correct length for both variants |
+| SpiderX | `/` | path only |
+| hysteria2 auth | `HY2_PASSWORD_PLACEHOLDER` | — |
+| hysteria2 obfs | `OBFS_PASSWORD_PLACEHOLDER` | — |
+| home directory | `/Users/USER`, `%USERPROFILE%` | kills username leakage in paths and logs |
+| panel / SSH credentials | `*_PLACEHOLDER` | — |
+| Cloudflare Tunnel ID / token | `*_PLACEHOLDER` | — |
+| local DNS resolvers | `198.51.100.20/21` | TEST-NET-2 |
+
+## Verification, not intention
+
+After substitution the tree is scanned for anything that looks like a real identifier:
+
+```bash
+# IPv4 outside the reserved ranges
+grep -rEn '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' . \
+  | grep -vE '203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|127\.0\.0\.1|0\.0\.0\.0|255\.255'
+
+# UUIDs that are not the placeholder
+grep -rEon '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' . \
+  | grep -v '00000000-0000-4000-8000-000000000000'
+
+# real hostnames
+grep -rEn '\b([a-z0-9-]+\.)+(com|net|org|io|dev|xyz|top)\b' . | grep -vE 'example\.com'
+
+# machine-specific paths
+grep -rEn 'C:\\\\Users\\\\[A-Za-z0-9]+|/Users/[A-Za-z0-9]+' . | grep -vE '/Users/USER'
+```
+
+The last check is the one that catches the most: absolute paths in a `.ps1` log line leak a
+username long after the endpoint has been rotated.
+
+Deliberate exceptions, both harmless and documented:
+
+- **Pinned certificate hash** in `mac/runtime/nodes.example.json` — a SHA-256 of a *public* leaf
+  certificate. It identifies a certificate, not a credential, and it is already discoverable by
+  connecting to the host.
+- **AS numbers / ISP names / city-level geo** in `docs/session-log.zh-CN.md` — required for the
+  debugging narrative to mean anything. No IP, no hostname, no account.
+
+## What a Release asset contains
+
+`xary-mac-<ver>.zip` and `xary-win-<ver>.zip` are the *sanitized* bundles: runnable binaries plus
+placeholder configs. They do **not** contain any node, key, or panel credential.
+
+The private "complete" backups are a different artifact entirely — real IP, UUID, public key,
+domain, SSH password — and are not published, not linked, and not referenced by any script here.
+If you fork this and rebuild the zips, run the four greps above before uploading; the failure mode
+is a single leftover `node.json` and it is not visible in a diff of a binary blob.
+
+## If you fork
+
+1. `node.example.json` / `nodes.example.json` are templates — keep them as templates.
+2. Never commit `node.json`, `nodes.json`, `config.json`, `xray.pid`, `*.log`; `.gitignore` covers
+   them, but a `git add -f` defeats that.
+3. Treat `docs/session-log.zh-CN.md` as history, not as a template: it documents a real incident
+   with values already replaced.

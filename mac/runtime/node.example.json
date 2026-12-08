@@ -1,0 +1,15 @@
+{
+  "address": "sub.example.com",
+  "port": 443,
+  "uuid": "00000000-0000-4000-8000-000000000000",
+  "serverName": "sub.example.com",
+  "transport": "ws",
+  "path": "/ws",
+  "host": "sub.example.com",
+  "fingerprint": "chrome",
+  "socksPort": 10809,
+  "httpPort": 10810,
+  "type": "vless",
+  "name": "LA-CF-WS",
+  "label": "LA-CF-WS"
+}

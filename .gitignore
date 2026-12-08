@@ -1,0 +1,30 @@
+# runtime state — never commit
+config.json
+node.json
+nodes.json
+xray.pid
+*.log
+
+# binaries shipped in Release assets, not in git
+xray
+xray.exe
+app/
+v2rayN/
+*.app/
+*.exe
+*.dll
+*.dat
+
+# build output
+build/
+dist/
+*.zip
+
+# python
+__pycache__/
+*.pyc
+
+# os
+.DS_Store
+Thumbs.db
+desktop.ini

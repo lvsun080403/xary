@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in the panel, the config generator, or a launched node does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: `docs/troubleshooting.md` lists the Xray 26.x field traps and the
+        carrier-level symptoms (the `XtlsFilterTls found tls client hello! 325` case is not
+        a config bug). Please check it first.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (app / panel)
+        - macOS (CLI scripts only)
+        - Windows (bat + PowerShell)
+        - Windows (v2rayN front end)
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: OS build, Xray core version, and `cat VERSION` of this repo
+      placeholder: "macOS 15.2 / Xray 26.11.9 / 1.0.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran and the output, or the panel action and the result
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config (sanitized)
+      description: |
+        Paste the failing part of `config.json` or `node.json` with address/uuid/key/password
+        replaced by the placeholders from `docs/desensitization.md`. Do not paste a live secret.
+      render: json
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I read docs/troubleshooting.md and this is not one of the listed traps
+        - label: I ran the config through the core with `-test` and it reported the error

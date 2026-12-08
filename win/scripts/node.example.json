@@ -1,0 +1,13 @@
+{
+  "address": "YOUR_SERVER_IP",
+  "port": 443,
+  "uuid": "YOUR_UUID",
+  "publicKey": "YOUR_PUBLIC_KEY",
+  "shortId": "YOUR_SHORT_ID",
+  "serverName": "www.cloudflare.com",
+  "spiderX": "/",
+  "fingerprint": "chrome",
+  "flow": "xtls-rprx-vision",
+  "socksPort": 10809,
+  "httpPort": 10810
+}

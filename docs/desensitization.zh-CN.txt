@@ -1,0 +1,138 @@
+﻿Xary 去敏版 · 交付说明
+构建时间：2026-12-08（mac 部分 11:30 更新）
+来源：D:\1\Xary（本地私有版） + F:\Xary-mac-20261208（macOS 新包）
+
+────────────────────────────────
+一、这个包里有什么
+────────────────────────────────
+1. 完整可运行的程序（exe 原样保留，不是快捷方式、不是占位文件）
+   app\xray.exe                  Xray 26.11.9 内核
+   v2rayN\v2rayN.exe             图形界面（免装 .NET）
+   v2rayN\bin\xray\xray.exe      v2rayN 自带 Xray
+   v2rayN\bin\sing_box\…          sing-box 内核
+   v2rayN\bin\mihomo\…            mihomo 内核
+
+2. mac\（macOS 版，2026-12-08 新架构，整目录替换）
+   mac\app\XaryNative.app        原生 AppKit 外壳（双击即用，含内核/面板/节点/规则）
+   mac\runtime\                  运行态配置（authoritative）
+       config.json               Xray 配置（占位符版）
+       node.json / nodes.json    当前节点 / 5 节点清单
+       routing-source.json       分流源（13 条，改这里）
+       rules-active.json         转换后规则（面板展示）
+       make-config.py            node.json + routing-source → config.json
+       settings.json / mode.txt  开关与路由模式
+       start.sh stop.sh service.sh status.sh
+       panel\server.py          面板后端 :2080
+       panel\index.html         面板前端
+       geoip.dat geosite.dat     离线规则库
+       xray                      内核（arm64，31.2 MB）
+   mac\source\                   main.swift / bench_node.py / pathcheck.py
+   mac\docs\xary-session.md      本次会话归档（排障时间线、踩坑表、验收数据）
+
+3. 规则（与程序分离，Windows 侧）
+   rules\rules.yaml              可读版
+   rules\rules.json              机器版
+   routing-LA-2026-12-07.json    v2rayN 导入用的规则文件
+
+4. 脚本（Windows 侧）
+   make-config.ps1               合成器：node.json + rules.json → config.json
+   switch-proxy.ps1              系统代理开关
+   1-连接.bat / 2-断开.bat / 3-关闭节点.bat / 4-查看规则.bat / 生成配置.bat
+
+────────────────────────────────
+二、相对私有版做了哪些处理
+────────────────────────────────
+【mac 部分整目录替换】
+   来源：F:\Xary-mac-20261208\sanitized\（该包自带的去敏副本）
+   替换范围：app\ runtime\ source\ docs\
+   旧版 mac\（脚本式 start.sh + FlClash yaml + plist）已整体移出，
+   对应留档在同级 mac-旧版-20261208\。
+
+【mac 占位符（由 sanitize.py 生成，与原包一致）】
+   服务器 IP        → 203.0.113.10（TEST-NET-3，保留文档用地址段）
+   域名             → sub.example.com / example.com
+   UUID             → 00000000-0000-4000-8000-000000000000
+   REALITY 公钥      → PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER000
+   shortId/spiderX  → 000000 / 000000000000 / /
+   hy2 密码          → HY2_PASSWORD_PLACEHOLDER
+   obfs 密码         → OBFS_PASSWORD_PLACEHOLDER
+   SSH/面板/CF 凭据  → *_PLACEHOLDER
+   本机用户名路径     → /Users/USER
+
+【删除】
+   app.zip（15.8 MB）              与 app\ 目录完全重复
+   v2rayN.zip（136 MB）            与 v2rayN\ 目录完全重复
+   mac\Xary-mac-20261208.zip       29.8 MB，与 mac\ 目录重复（去敏包里不需要分发副本）
+   mac\runtime\xray.pid、*.log      运行态残留
+
+【保留】
+   geoip.dat / geosite.dat         离线规则库，直接可用
+   mac\app\XaryNative.app          完整的 .app 包体（含 _CodeSignature）
+
+────────────────────────────────
+三、怎么用
+────────────────────────────────
+Windows（命令行版）
+   1. 双击 生成配置.bat → 自动生成 node.json 并用记事本打开
+   2. 填入自己的服务器地址、端口、UUID、REALITY 公钥、ShortId
+   3. 再双击一次 生成配置.bat → 生成 config.json，看到 Configuration OK 即可
+   4. 双击 1-连接.bat
+
+Windows（图形版）
+   双击 v2rayN\v2rayN.exe → 服务器 → 从剪贴板导入批量URL → 选节点 → 系统代理
+
+macOS（新版 app 形态）
+   1. 把 mac\app\XaryNative.app 拖到 ~/Applications
+   2. 首次打开前执行（否则 Gatekeeper 会拦）：
+        xattr -dr com.apple.quarantine ~/Applications/XaryNative.app
+        chmod +x ~/Applications/XaryNative.app/Contents/Resources/runtime/xray
+   3. 打开 App，面板自动起在 http://127.0.0.1:2080
+   4. 端口：面板 2080 / socks5 10809 / http 10810 / gRPC stats 10085
+   5. 节点填写：把 runtime\node.json 与 nodes.json 里的占位符换成真值，
+      再跑 python3 runtime/make-config.py 重新合成 config.json
+
+────────────────────────────────
+四、已验证项
+────────────────────────────────
+[x] mac 部分 78 个文件与 F:\Xary-mac-20261208\manifest.txt 哈希逐一对齐（0 不符）
+[x] 去敏后全文检索：真实 IP / 真实域名 / UUID / 公钥 / hy2 密码 / obfs 密码 /
+    本机用户名路径 / SSH 密码 / 面板账号 / Tunnel ID → 命中数 = 0
+[x] 六个 Windows exe 全部存在且体积正常（33.2 / 101.9 / 37.0 / 78.2 / 45.2 MB）
+[x] 压缩包条目名 UTF-8 正常，解压无乱码
+
+────────────────────────────────
+五、已知待办（本包未改动，仅记录）
+────────────────────────────────
+1. switch-proxy.ps1 第 22 行 ProxyOverride 只有 <local>，
+   未绕过服务器 IP 与面板域名 → 开代理后管理面板会超时。
+   建议改成：<local>;YOUR_SERVER_IP;YOUR_PANEL_DOMAIN
+
+2. make-config.ps1 第 56-57 行硬编码 network=tcp + reality，
+   不支持 VLESS+WS（Cloudflare Tunnel 那类线路）。
+   WS 节点必须 flow 留空，否则握手必失败。
+   mac\runtime\make-config.py 需同样复核。
+
+3. rules\rules.json 与 routing-LA-2026-12-07.json 内容不一致，
+   后者多出 UDP/443 阻断、Telegram、流媒体、游戏平台、国内 DNS 直连。
+   目前没有定义哪一份是唯一标准；mac 侧另有 routing-source.json，
+   即三份规则并存，需定主从。
+
+4. rules\rules.json 缺 geosite:private 与 udp:443 阻断规则。
+
+5. 新版 mac 包尚未做 P0 复核：Intel 兼容性（xray 仍是 arm64）、
+   docs\xary-session.md 是否仍含真实凭据（本包已按 sanitized 覆盖）。
+
+────────────────────────────────
+六、提醒
+────────────────────────────────
+本包不含任何真实凭据，可以直接传给别人。
+但私有的「完整备份」里是明文真实凭据（IP、UUID、公钥、域名、SSH 密码），
+不要外发。完整备份内 mac\ 已是 2026-12-08 新包（含真实值），旧版留档在
+mac-旧版-20261208\。
+
+────────────────────────────────
+七、变更记录
+────────────────────────────────
+2026-12-08 10:00  首版：基于 D:\1\Xary（mac 为脚本式旧版）
+2026-12-08 11:30  mac 整目录替换为 F:\Xary-mac-20261208（XaryNative.app 形态），
+                  sanitized\ 作为去敏来源；旧目录移入 mac-旧版-20261208\

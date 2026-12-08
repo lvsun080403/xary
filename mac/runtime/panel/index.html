@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xary Panel</title>
+<style>
+:root{--bg:#0a0d13;--card:#111722;--card2:#0e141d;--line:#1e2733;--txt:#e6edf6;--dim:#7b8b9e;--ok:#3ddc84;--warn:#f0b429;--bad:#f2545b;--acc:#4aa8ff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#14202e 0%,#0a0d13 55%);color:var(--txt);font:14px/1.5 -apple-system,"SF Pro SC","PingFang SC",system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 24px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(140deg,#4aa8ff,#3ddc84);display:grid;place-items:center;font-weight:800;color:#06121e;font-size:15px}
+h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.3px}
+.sub{color:var(--dim);font-size:12px;margin-left:auto;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:1.15fr .85fr;gap:16px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.03),transparent),var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);margin:0 0 14px;font-weight:600}
+.state{display:flex;align-items:center;gap:10px;font-size:21px;font-weight:650}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 4px rgba(242,84,91,.12)}
+.dot.on{background:var(--ok);box-shadow:0 0 0 4px rgba(61,220,132,.14);animation:pulse 2.4s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
+.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:16px}
+.meta div{background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+.meta span{display:block;color:var(--dim);font-size:11px;margin-bottom:3px}
+.meta b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+button{font:inherit;border:1px solid var(--line);background:#182130;color:var(--txt);padding:9px 16px;border-radius:10px;cursor:pointer;transition:.15s}
+button:hover{background:#1e2a3c;border-color:#2b3a4f}
+button:active{transform:translateY(1px)}
+button.primary{background:linear-gradient(180deg,#1d7f4c,#166039);border-color:#20794a}
+button.primary:hover{background:linear-gradient(180deg,#229257,#187045)}
+button.ghost{background:transparent}
+button:disabled{opacity:.38;cursor:default;transform:none}
+button.danger{border-color:#4a2027;background:#2a1418;color:#ff8f95}
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
+.seg button{border:0;background:transparent;padding:6px 14px;border-radius:8px;color:var(--dim);font-size:12.5px}
+.seg button.on{background:#22304a;color:#dceaff}
+.traffic{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.traffic div{background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:12px}
+.traffic span{color:var(--dim);font-size:11px;display:block}
+.traffic b{font-size:17px;font-variant-numeric:tabular-nums}
+.node{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;margin-bottom:8px;background:var(--card2)}
+.node.active{border-color:#1f6f45;background:#0f1f19}
+.node .nm{font-weight:600;font-size:13px}
+.node .ad{color:var(--dim);font-size:11.5px;font-variant-numeric:tabular-nums}
+.node .sp{flex:1}
+.node button{padding:5px 12px;font-size:12px}
+input{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--txt);padding:10px 12px;border-radius:10px;font:inherit;font-size:12.5px}
+input:focus{outline:0;border-color:#2f4a6b}
+.log{margin-top:16px}
+pre{background:#080b10;border:1px solid var(--line);border-radius:12px;padding:12px;height:330px;overflow:auto;font:11.5px/1.55 "SF Mono",Menlo,monospace;color:#8fa3b8;white-space:pre-wrap;word-break:break-all;margin:0}
+pre .p{color:#5fc98a}pre .d{color:#7f8c9b}pre .b{color:#e0707a}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#1a2434;border:1px solid #2b3a4f;color:#dbe7f5;padding:10px 18px;border-radius:11px;font-size:13px;opacity:0;transition:.25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.row{display:flex;gap:8px}
+.tog{display:flex;align-items:center;justify-content:space-between;padding:10px 2px;border-bottom:1px solid #161f2b}
+.tog:last-child{border-bottom:0}
+.tog .lb{font-size:13px}
+.tog .hint{font-size:11px;color:var(--dim)}
+.sw{width:40px;height:23px;border-radius:999px;background:#25303f;border:1px solid #2d3a4c;position:relative;cursor:pointer;transition:.18s;flex:none}
+.sw i{position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#8b9bb0;transition:.18s}
+.sw.on{background:#1b6b45;border-color:#24895a}
+.sw.on i{left:19px;background:#7df0b0}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">X</div>
+    <div>
+      <h1>Xary Panel</h1>
+      <div id="proto" style="color:#7b8b9e;font-size:12px">VLESS · REALITY · Xray 26.11.9</div>
+    </div>
+    <div class="sub" id="clock"></div>
+    <button class="ghost" style="margin-left:12px;padding:6px 12px;font-size:12px" onclick="quitApp()">退出</button>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>连接状态</h2>
+      <div class="state"><i class="dot" id="dot"></i><span id="stateText">检查中…</span></div>
+      <div class="meta">
+        <div><span>出口 IP</span><b id="ip">—</b></div>
+        <div><span>位置</span><b id="loc">—</b></div>
+        <div><span>延迟</span><b id="lat">—</b></div>
+      </div>
+      <div class="btns">
+        <button class="primary" onclick="act('core','start')">启动内核</button>
+        <button onclick="act('core','restart')">重启</button>
+        <button class="danger" onclick="act('core','stop')">停止</button>
+        <button class="ghost" onclick="act('proxy', cur.proxy&&cur.proxy.enabled?'off':'on')" id="proxyBtn">系统代理</button>
+      </div>
+      <div class="log">
+        <h2 style="margin-top:20px">运行日志</h2>
+        <pre id="log">…</pre>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <h2>路由模式</h2>
+        <div class="seg" id="seg">
+          <button data-m="rule" onclick="setMode('rule')">规则分流</button>
+          <button data-m="global" onclick="setMode('global')">全局代理</button>
+          <button data-m="direct" onclick="setMode('direct')">全部直连</button>
+        </div>
+        <div class="traffic" style="margin-top:14px">
+          <div><span>上行</span><b id="up">0 B</b></div>
+          <div><span>下行</span><b id="down">0 B</b></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>快捷开关</h2>
+        <div class="tog"><div><div class="lb">广告拦截</div><div class="hint">geosite:category-ads-all → block</div></div>
+          <div class="sw" id="swAds" onclick="toggle('ads')"><i></i></div></div>
+        <div class="tog"><div><div class="lb">国内直连</div><div class="hint">CN 域名 / IP 不走代理</div></div>
+          <div class="sw" id="swCn" onclick="toggle('cn_direct')"><i></i></div></div>
+        <div class="tog"><div><div class="lb">开机自启</div><div class="hint">登录时启动 · launchd</div></div>
+          <div class="sw" id="swAuto" onclick="toggle('autostart')"><i></i></div></div>
+      </div>
+
+      <div class="card">
+        <h2>分流规则 <span id="ruleCount" style="color:#4aa8ff"></span></h2>
+        <div id="rules" style="max-height:172px;overflow:auto"></div>
+        <div style="color:#7b8b9e;font-size:11px;margin-top:8px">routing-source.json · 面板开关可即时禁用其中分类</div>
+      </div>
+
+      <div class="card">
+        <h2>节点</h2>
+        <div id="nodes"></div>
+        <div class="row" style="margin-top:10px">
+          <input id="link" placeholder="粘贴 vless:// 或 hy2:// 链接添加节点">
+          <button onclick="addLink()">添加</button>
+        </div>
+        <div style="color:#7b8b9e;font-size:11.5px;margin-top:10px">
+          socks5 <b>127.0.0.1:10809</b> · http <b>127.0.0.1:10810</b>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+let cur = {core:{},proxy:{},node:{},mode:'rule'};
+const $ = id => document.getElementById(id);
+const fmt = n => n>1073741824?(n/1073741824).toFixed(2)+' GB':n>1048576?(n/1048576).toFixed(2)+' MB':n>1024?(n/1024).toFixed(1)+' KB':n+' B';
+
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),1800)}
+
+async function api(path, body){
+  const r = await fetch(path, body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  return r.json();
+}
+
+function paint(s){
+  if(!s) return;
+  cur = s;
+  const on = s.core.running;
+  $('dot').className = 'dot' + (on?' on':'');
+  $('stateText').textContent = on ? '内核运行中' : '内核已停止';
+  $('ip').textContent = s.exit ? s.exit.ip : '—';
+  $('loc').textContent = s.exit ? (s.exit.loc + ' / ' + s.exit.colo) : '—';
+  $('up').textContent = fmt(s.traffic.up);
+  $('down').textContent = fmt(s.traffic.down);
+  $('proxyBtn').textContent = (s.proxy && s.proxy.enabled) ? '关闭系统代理' : '开启系统代理';
+  const bs = document.querySelectorAll('.btns button');
+  if (bs[0]) bs[0].disabled = on;
+  if (bs[2]) bs[2].disabled = !on;
+  if(s.settings){
+    $('swAds').classList.toggle('on', !!s.settings.ads);
+    $('swCn').classList.toggle('on', !!s.settings.cn_direct);
+    $('swAuto').classList.toggle('on', !!s.autostart);
+  }
+  if(s.rules){
+    $('ruleCount').textContent = '· ' + s.rules.length;
+    $('rules').innerHTML = s.rules.map(r=>`<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px">
+      <i style="width:6px;height:6px;border-radius:50%;flex:none;background:${r.tag==='proxy'?'#4aa8ff':r.tag==='block'?'#f2545b':'#3ddc84'}"></i>
+      <span style="flex:1;color:#c3d0de">${r.remark||'rule'}</span>
+      <span style="color:#65788c;font-variant-numeric:tabular-nums">${r.count}</span></div>`).join('');
+  }
+  document.querySelectorAll('#seg button').forEach(b=>b.classList.toggle('on', b.dataset.m===s.mode));
+  const box = $('nodes');
+  const activeLabel = s.node.label;
+  const _p = s.node||{}; const _t = _p.type==='hysteria2' ? 'HYSTERIA2 · UDP' : (_p.transport==='ws' ? 'VLESS · WS · TLS' : 'VLESS · REALITY');
+  const _el = document.getElementById('proto'); if(_el) _el.textContent = _t + ' · ' + ((_p.serverName||_p.address||'')+'') ;
+  box.innerHTML = (s.nodes||[]).map((n,i)=>`
+    <div class="node ${n.name===activeLabel?'active':''}">
+      <div class="sp"><div class="nm">${n.name||'node'}${n.type==='hysteria2'?' <span style="font-size:10px;color:#0f8f5f;border:1px solid #1c6b46;border-radius:5px;padding:0 4px;vertical-align:1px">HY2</span>':''}</div>
+      <div class="ad">${n.address}:${n.port} · ${n.serverName||''}</div></div>
+      <button onclick="useNode(${i})">${n.name===activeLabel?'使用中':'切换'}</button>
+      <button class="ghost" onclick="delNode(${i})">删</button>
+    </div>`).join('') || '<div style="color:#7b8b9e;font-size:12.5px">还没有节点，粘贴链接添加</div>';
+  $('clock').textContent = new Date().toLocaleTimeString('zh-CN',{hour12:false});
+}
+
+async function quitApp(){ if(!confirm('停止内核、关闭系统代理并退出？')) return; await api('/api/quit',{}); document.body.innerHTML='<div style="padding:60px;text-align:center;color:#7b8b9e">已退出，可关闭此页面</div>'; }
+async function refresh(){
+  try{
+    const s = await api('/api/status');
+    paint(s);
+    const l = await api('/api/log?n=40');
+    const lines = (l.lines||[]).filter(x=>!/\[api -> api\]/.test(x)).slice(-40);
+    $('log').innerHTML = lines.map(x=>{
+      const cls = /\[proxy\]/.test(x)?'p':/\[block\]/.test(x)?'b':'d';
+      return `<span class="${cls}">${x.replace(/</g,'&lt;')}</span>`;
+    }).join('\n');
+    $('log').scrollTop = $('log').scrollHeight;
+  }catch(e){}
+}
+
+async function act(kind, action){
+  toast('执行中…');
+  if(kind==='core'){ const r = await api('/api/core',{action}); toast(r.ok?'完成: '+r.msg:'失败: '+r.msg); }
+  else { await api('/api/proxy',{action}); toast(action==='on'?'系统代理已开':'系统代理已关'); }
+  refresh();
+}
+async function setMode(m){ const r=await api('/api/mode',{mode:m}); toast('模式: '+m); refresh(); }
+async function useNode(i){ const r=await api('/api/node',{index:i}); toast(r.ok?'已切换节点':'切换失败'); refresh(); }
+async function delNode(i){ await api('/api/node/delete',{index:i}); toast('已删除'); refresh(); }
+async function toggle(key){
+  const cur_on = key==='autostart' ? cur.autostart : (cur.settings||{})[key];
+  const body = {}; body[key] = !cur_on;
+  toast('应用中…');
+  const r = await api('/api/settings', body);
+  toast(r.ok ? (body[key] ? '已开启' : '已关闭') : '失败');
+  refresh();
+}
+async function addLink(){
+  const v=$('link').value.trim(); if(!v) return;
+  const r=await api('/api/node',{link:v});
+  if(r.ok){ $('link').value=''; toast('已添加并启用'); } else toast('链接无效: '+r.msg);
+  refresh();
+}
+$('link').addEventListener('keydown',e=>{if(e.key==='Enter')addLink()});
+async function ping(){ try{ const l=await api('/api/latency'); $('lat').textContent = l.ms ? l.ms+' ms' : '超时'; }catch(e){} }
+setInterval(refresh, 2500); refresh(); ping();
+setInterval(ping, 8000);
+</script>
+</body>
+</html>
