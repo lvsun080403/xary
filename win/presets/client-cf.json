@@ -1,0 +1,40 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    { "tag": "socks", "listen": "127.0.0.1", "port": 10809, "protocol": "socks",
+      "settings": { "udp": true, "auth": "noauth" }, "sniffing": { "enabled": true, "destOverride": ["http", "tls"] } },
+    { "tag": "http", "listen": "127.0.0.1", "port": 10810, "protocol": "http",
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls"] } }
+  ],
+  "outbounds": [
+    {
+      "tag": "proxy",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "198.51.100.20",
+            "port": 443,
+            "users": [ { "id": "00000000-0000-4000-8000-000000000000", "encryption": "none" } ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": { "serverName": "sub.example.com", "fingerprint": "chrome" },
+        "wsSettings": { "path": "/ws", "host": "sub.example.com" }
+      }
+    },
+    { "tag": "direct", "protocol": "freedom" },
+    { "tag": "block", "protocol": "blackhole" }
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      { "type": "field", "outboundTag": "direct", "domain": ["geosite:private"] },
+      { "type": "field", "outboundTag": "direct", "ip": ["geoip:private"] },
+      { "type": "field", "outboundTag": "proxy", "network": "tcp,udp" }
+    ]
+  }
+}

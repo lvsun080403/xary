@@ -192,6 +192,46 @@ def latency():
     return best
 
 
+_LAT = {"ts": 0.0, "data": {}}
+
+
+def measure_nodes(force=False, ttl=20):
+    """并发测每个节点的 TCP 握手延迟（ms），带缓存。hysteria2 走 UDP，不参与。"""
+    if not force and time.time() - _LAT["ts"] < ttl:
+        return _LAT["data"]
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    ns = load_nodes()
+
+    def one(n):
+        if n.get("type") == "hysteria2":
+            return None
+        key = "%s:%s" % (n.get("address"), n.get("port"))
+        best = None
+        for _ in range(3):
+            t0 = time.time()
+            try:
+                sk = socket.create_connection((n["address"], int(n["port"])), timeout=3)
+                sk.close()
+                ms = int((time.time() - t0) * 1000)
+                best = ms if best is None else min(best, ms)
+            except Exception:
+                pass
+        return key, best
+
+    out = {}
+    try:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for r in ex.map(one, ns):
+                if r:
+                    out[r[0]] = r[1]
+    except Exception:
+        pass
+    _LAT["ts"] = time.time()
+    _LAT["data"] = out
+    return out
+
+
 def load_settings():
     st = {"ads": True, "cn_direct": True}
     try:
@@ -203,6 +243,123 @@ def load_settings():
 
 def save_settings(st):
     json.dump(st, open(SETTINGS, "w"), indent=2)
+
+
+# ─────────────────────────── 自动选路 ───────────────────────────
+PLOG = os.path.join(PANEL, "panel.log")
+_AUTO = {"fail": 0, "last_switch": 0.0, "log": [], "last": None}
+AUTO_INTERVAL = 15          # 探测间隔（秒）
+AUTO_FAIL_TT = 2.8          # 超过这个秒数视为不健康
+
+
+def alog(msg):
+    line = "%s [auto] %s" % (time.strftime("%H:%M:%S"), msg)
+    _AUTO["log"] = (_AUTO["log"] + [line])[-40:]
+    try:
+        with open(PLOG, "a") as f:
+            f.write(time.strftime("%Y-%m-%d ") + line + "\n")
+    except Exception:
+        pass
+
+
+def _rank(n):
+    """候选优先级：数字越小越优先（按实测稳定性排）"""
+    port = int(n.get("port") or 0)
+    if n.get("type") == "hysteria2":
+        return 90 + (0 if port == 8443 else 1)
+    if n.get("transport") == "ws" or n.get("network") == "ws":
+        return 40
+    return {2053: 10, 443: 20, 22: 30}.get(port, 50)
+
+
+def probe_proxy(timeout=6):
+    """经当前节点的 HTTP 代理打一次 generate_204，返回秒数；失败返回 None"""
+    rc, out = sh(["/usr/bin/curl", "-s", "-o", "/dev/null",
+                  "-w", "%{http_code} %{time_total}", "-m", str(timeout),
+                  "-x", "http://127.0.0.1:10810",
+                  "https://www.google.com/generate_204"], timeout + 4)
+    if rc != 0:
+        return None
+    parts = out.split()
+    if len(parts) < 2 or parts[0] != "204":
+        return None
+    try:
+        return float(parts[1])
+    except Exception:
+        return None
+
+
+def clear_pin():
+    try:
+        cur = json.load(open(os.path.join(BASE, "node.json")))
+        cur.pop("pinned", None)
+        json.dump(cur, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
+        return True
+    except Exception:
+        return False
+
+
+def auto_route_tick():
+    st = load_settings()
+    if not st.get("auto_route", True):
+        return
+    if not core_pid():
+        return
+    try:
+        cur = json.load(open(os.path.join(BASE, "node.json")))
+    except Exception:
+        return
+    if cur.get("pinned"):
+        return                             # 手动锁定，不动
+    tt = probe_proxy()
+    _AUTO["last"] = tt
+    if tt is not None and tt <= AUTO_FAIL_TT:
+        if _AUTO["fail"]:
+            alog("恢复：%s 可用 %.2fs" % (cur.get("name"), tt))
+        _AUTO["fail"] = 0
+        return
+    _AUTO["fail"] += 1
+    alog("不健康 %s（%s，连续 %d 次）" % (cur.get("name"),
+         ("超时" if tt is None else "%.2fs" % tt), _AUTO["fail"]))
+    if _AUTO["fail"] == 1:
+        time.sleep(5)                     # 快速二次确认，避免单次抖动误切
+        tt2 = probe_proxy()
+        _AUTO["last"] = tt2
+        if tt2 is not None and tt2 <= AUTO_FAIL_TT:
+            _AUTO["fail"] = 0
+            alog("二次探测恢复 %.2fs，不切换" % tt2)
+            return
+        _AUTO["fail"] = 2
+        alog("二次探测仍不健康（%s）" % ("超时" if tt2 is None else "%.2fs" % tt2))
+    if time.time() - _AUTO["last_switch"] < 120:
+        return
+    ns = load_nodes()
+    cur_key = (cur.get("address"), int(cur.get("port") or 0))
+    cands = [n for n in ns if (n.get("address"), int(n.get("port") or 0)) != cur_key]
+    cands.sort(key=_rank)
+    alog("开始故障切换，候选 %d 个" % len(cands))
+    for n in cands:
+        with _lock:
+            set_active(n)
+            stop_core()
+            time.sleep(0.4)
+            ok, msg = start_core()
+        if not ok:
+            alog("  %s 起核失败" % n.get("name"))
+            continue
+        time.sleep(2.0)
+        t2 = probe_proxy()
+        if t2 is not None and t2 <= AUTO_FAIL_TT:
+            alog("切换到 %s（%s:%s）%.2fs" % (n.get("name"), n.get("address"), n.get("port"), t2))
+            cur2 = json.load(open(os.path.join(BASE, "node.json")))
+            cur2["auto_selected"] = True
+            json.dump(cur2, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
+            _AUTO["fail"] = 0
+            _AUTO["last_switch"] = time.time()
+            return
+        alog("  %s 探测失败" % n.get("name"))
+    alog("所有候选均失败，保持原节点")
+    _AUTO["last_switch"] = time.time()
 
 
 def ensure_autostart_loaded():
@@ -329,12 +486,16 @@ def status():
                           and n.get("port") == cur.get("port")), "LA-REALITY")},
             "mode": (open(MODE).read().strip() if os.path.exists(MODE) else "rule"),
             "settings": load_settings(), "autostart": autostart_state(),
+            "auto": {"enabled": load_settings().get("auto_route", True),
+                     "pinned": bool(cur.get("pinned")), "fail": _AUTO["fail"],
+                     "log": _AUTO["log"][-6:], "last_tt": _AUTO["last"]},
             "rules": (json.load(open(os.path.join(BASE, "rules-active.json")))
                       if os.path.exists(os.path.join(BASE, "rules-active.json")) else []),
             "home": BASE,
             "traffic": {"up": up, "down": down},
             "exit": (_cache["exit"][1] if pid else None),
-            "nodes": ns, "port": {"socks": 10809, "http": 10810}}
+            "nodes": ns, "port": {"socks": 10809, "http": 10810},
+            "latencies": measure_nodes()}
 
 
 def _warmer():
@@ -343,9 +504,19 @@ def _warmer():
             if core_pid():
                 exit_info(force=True)
                 latency()
+                measure_nodes()
         except Exception:
             pass
         time.sleep(10)
+
+
+def _auto_worker():
+    while True:
+        try:
+            auto_route_tick()
+        except Exception as e:
+            alog("tick 异常: %s" % e)
+        time.sleep(AUTO_INTERVAL)
 
 
 class H(BaseHTTPRequestHandler):
@@ -369,7 +540,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urllib.parse.urlsplit(self.path)
         if p.path in ("/", "/index.html"):
-            return self._send(200, open(os.path.join(PANEL, "index.html"), "rb").read(), "text/html")
+            html = open(os.path.join(PANEL, "index.html"), "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.end_headers()
+            self.wfile.write(html)
+            return
         if p.path == "/api/status":
             return self._send(200, status())
         if p.path == "/api/log":
@@ -430,13 +608,19 @@ class H(BaseHTTPRequestHandler):
                 idx = int(body.get("index", 0))
             if not (0 <= idx < len(ns)):
                 return self._send(400, {"ok": False, "msg": "bad index"})
-            set_active(ns[idx])
+            sel = dict(ns[idx]); sel["pinned"] = True
+            set_active(sel)
             with _lock:
                 stop_core(); time.sleep(0.4); ok, msg = start_core()
             return self._send(200, {"ok": ok, "msg": msg, "active": idx})
         if p.path == "/api/settings":
             st = load_settings()
             changed = False
+            if "auto_route" in body:
+                st["auto_route"] = bool(body["auto_route"])
+                if st["auto_route"]:
+                    clear_pin()            # 重新交给自动选路
+                alog("自动选路 -> %s" % ("开" if st["auto_route"] else "关"))
             for k in ("ads", "cn_direct"):
                 if k in body:
                     st[k] = bool(body[k]); changed = True
@@ -468,4 +652,5 @@ if __name__ == "__main__":
     print(f"Xary Panel -> http://127.0.0.1:{PORT}")
     ensure_autostart_loaded()
     threading.Thread(target=_warmer, daemon=True).start()
+    threading.Thread(target=_auto_worker, daemon=True).start()
     srv.serve_forever()

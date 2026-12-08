@@ -15,9 +15,17 @@ documentation.
 | Deprecation warning + no Host header | `wsSettings.headers.Host` | `wsSettings.host` |
 | REALITY works, WS does not | `flow: "xtls-rprx-vision"` on a WS node | `flow: ""` — Vision only applies to TCP/REALITY |
 | `-test` passes, traffic silently hangs | `security: "reality"` on a WS node | `security: "tls"`, TLS terminated at the edge |
+| Panel shows old HTML after an edit | WKWebView web cache | `Cache-Control: no-store` on `/` and `/index.html` (now set by `server.py`) |
+| App refuses to start: "requires macOS 28.0" | `swiftc` with no `-target` → `LC_BUILD_VERSION minos` = SDK version | `swiftc -target arm64-apple-macosx13.0`, then `otool -l … \| grep minos` |
+| Window keeps the old size after a layout change | `NSWindow Frame XaryMain` in defaults | `defaults delete local.xary.native "NSWindow Frame XaryMain"` |
 
 The generated `config.json` encodes all of these. They are listed here because the *next* person
 hand-editing a config will hit them in the same order.
+
+Note on the last-but-two: after moving `Host` out of `headers`, the "host is deprecated" warning
+disappears, but Xray 26.11.9 still prints *"The feature WebSocket transport … is deprecated"* on
+every WS config. That one is the core asking you to move to XHTTP — `-test` still says
+`Configuration OK`, and it is not a config error.
 
 ## The probe lies: HTTP/2 does not `Upgrade`
 

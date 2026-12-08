@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.1.0 — 2026-12-08
+
+Auto-route, per-node latency, and a build that launches on the macOS version it claims.
+
+### Added
+
+- **Auto-route** on both platforms. The panel probes `GET /generate_204` *through* the proxy every
+  15 s (`auto_route_tick`, `AUTO_FAIL_TT = 2.8 s`); Windows does the same with
+  `win/scripts/auto-switch.ps1 -Watch` at 60 s intervals. Both debounce with a re-probe 5 s later,
+  cool down 120 s after a switch, and log every decision with a reason.
+- **Per-node latency** in the panel (`measure_nodes`): TCP connect ×3 per node, best of three,
+  20 s cache, shown as a coloured badge; hysteria2 shows `UDP` because a TCP probe against QUIC
+  measures nothing.
+- **Manual pin**: picking a node in the panel writes `pinned: true` into `node.json`; turning
+  auto-route back on clears it (`clear_pin`). Windows equivalent: `-Pin` / `-Unpin`.
+- `win/scripts/auto-nodes.json` — candidate list (`id`, `name`, `config`, `rank`) the Windows
+  switcher rotates through, plus `win/presets/client-tcp.json` and `client-cf.json` as sanitized
+  starting points for REALITY/TCP and VLESS/WS.
+- `win/policies/` — `routing-direct.json` (route DeepSeek/CDN domains direct, merge into `routing`)
+  and `deepseek-proxyoverride.reg` (keep those hosts out of the system proxy).
+- `mac/system/` — `com.xary.app.plist` and `com.yg.rule-server.plist`, so "start at login" is
+  restorable after a reinstall instead of hand-assembled.
+- `assets/panel.png` — the panel as of this release, rendered from placeholder data.
+
+### Fixed
+
+- **macOS 27.3 refused to launch the app** ("requires macOS 28.0"): `swiftc` stamped
+  `LC_BUILD_VERSION minos 28.0` because no `-target` was passed. Builds now use
+  `-target arm64-apple-macosx13.0` and `otool -l` confirms `minos 13.0`.
+- **WS `host` deprecated warning** — `make-config.py` moved `wsSettings.headers.Host` to the
+  top-level `wsSettings.host` field. (The transport-level "WebSocket is deprecated" notice from
+  Xray 26.11.9 remains; it is a core roadmap item, not a config error.)
+- **Panel showed a frozen protocol label** (`VLESS · REALITY` even on a WS or hysteria2 node).
+  It now renders `HYSTERIA2 · UDP` / `VLESS · WS · TLS` / `VLESS · REALITY` from
+  `/api/status`'s `node.type` / `transport` / `serverName`, and updates on node switch.
+- **WKWebView served stale HTML** after a front-end edit: `/` and `/index.html` now answer
+  `Cache-Control: no-store, no-cache, must-revalidate`.
+- Window grew to 1180×960 for the re-laid-out panel; if an old frame is remembered,
+  `defaults delete local.xary.native "NSWindow Frame XaryMain"`.
+- `start_core()` regenerates `config.json` via `make-config.py` when the file is missing, instead
+  of failing `xray run -test` with "no such file".
+
+### Known issues
+
+- `rules.json` is still missing `geosite:private` and the `udp:443` block that
+  `routing-full.json` and the macOS source carry — four rule files, no single generator.
+- `make-config.ps1` still hardcodes `tcp + reality`; VLESS-WS goes through `presets/client-cf.json`.
+- macOS `runtime/xray` is arm64 only; Intel Macs are untested.
+- The app bundle is unsigned; `xattr -dr com.apple.quarantine` is required on first launch.
+
 ## 1.0.0 — 2026-12-08
 
 First public release. Sanitized snapshot of a working macOS + Windows setup.

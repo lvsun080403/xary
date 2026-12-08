@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         web = WKWebView(frame: .zero, configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 960),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Xary"

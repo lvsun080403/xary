@@ -1,4 +1,4 @@
-# Turn the Windows system proxy on/off and make the change visible to running apps.
+﻿# Turn the Windows system proxy on/off and make the change visible to running apps.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File switch-proxy.ps1 on
 #   powershell -NoProfile -ExecutionPolicy Bypass -File switch-proxy.ps1 off

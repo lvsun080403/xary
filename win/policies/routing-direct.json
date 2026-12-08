@@ -1,0 +1,10 @@
+{
+  "_说明": "合并进 client-tcp.json / client-cf.json 的 routing 段；outbounds 需各有一个 direct(protocol=freedom, tag=direct) 与 proxy(原 vnext 出站, tag=proxy)。改完重启内核生效，会瞬断 2-5 秒。",
+  "domainStrategy": "IPIfNonMatch",
+  "rules": [
+    { "type": "field", "outboundTag": "direct",
+      "domain": ["domain:deepseek.com", "domain:deepseeksvc.com", "domain:cloudfront.net", "domain:amazonaws.com"] },
+    { "type": "field", "outboundTag": "direct", "ip": ["geoip:private", "geoip:cn"] },
+    { "type": "field", "outboundTag": "proxy", "network": "tcp,udp" }
+  ]
+}

@@ -39,14 +39,37 @@ trusting the file.
 | `nodes.json` | user | panel, on link import | list; switching rewrites `node.json` |
 | `routing-source.json` | repo | — | v2rayN `RoutingItem` array, 13 items |
 | `rules-active.json` | generated | `make-config.py` | what the panel lists: `{remark, tag, count}` |
-| `settings.json` | user | panel | `ads`, `cn_direct` |
+| `settings.json` | user | panel | `ads`, `cn_direct`, `auto_route` |
 | `mode.txt` | user | panel | `rule` / `global` / `direct` |
 | `config.json` | generated | `make-config.py` | never hand-edited; rebuilt on every core call |
 | `xray.pid`, `xray.log`, `panel.log` | runtime | core/panel | log rotates at 5 MB on start |
+| `node.json` → `pinned` | user | panel | manual node pick; blocks auto-route until cleared |
 
 `config.json` being a build artifact is the load-bearing decision: it means the panel can change
 mode, node, or rule toggles and be *certain* the running core matches the UI, because it rebuilds
 and re-validates before every start.
+
+## Auto-route
+
+A background thread (`_auto_worker`, every `AUTO_INTERVAL = 15 s`) runs `auto_route_tick()`:
+
+1. Skip when `settings.auto_route` is off, when the core is not running, or when `node.json`
+   carries `pinned` (a manual pick wins over automation).
+2. `probe_proxy()` — `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204`,
+   returning `time_total` or `None`. Probing *through* the proxy is the whole point: a live
+   process with a dead tunnel must not read as healthy.
+3. `tt <= AUTO_FAIL_TT (2.8 s)` → reset the failure counter, log a recovery line if it had been
+   failing.
+4. Otherwise increment; on the first failure re-probe after 5 s. A single bad sample is a network
+   hiccup, not a reason to drop a working session.
+5. Still bad → sort candidates by `_rank()` (hysteria2 last at 90+, ws at 40, tcp ports
+   2053/443/22 at 10/20/30), then for each: `set_active()` + restart the core, `probe_proxy()`
+   again after 2 s, stop at the first candidate that answers. A 120 s cooldown prevents flapping.
+
+Log lines carry a reason (`不健康 …`, `二次探测恢复 …`, `已切换到 …`), land in `panel.log`, and the
+last 6 are exposed as `_AUTO["log"]` for the panel footer. `measure_nodes()` reuses the same
+`ThreadPoolExecutor(8)` shape for the per-node latency badges, skipping hysteria2 because a TCP
+connect against a QUIC port measures nothing.
 
 ## Panel API
 
@@ -94,6 +117,6 @@ under `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` and the
 `InternetSetOption(39)` + `(37)` — without those two calls the registry change is invisible to
 running browsers until the next settings dialog is opened.
 
-There is no panel on Windows; the four `.bat` files are the control surface. That is a deliberate
+There is no panel on Windows; the `.bat` files are the control surface (`5-自动切换.bat` runs the same state machine via `auto-switch.ps1 -Watch`). That is a deliberate
 reduction: a batch file cannot show traffic counters, but it also cannot fail to start because a
 Python interpreter moved.

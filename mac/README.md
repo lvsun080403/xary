@@ -81,14 +81,16 @@ python3 make-config.py                       # writes config.json + rules-active
 `http://127.0.0.1:2080`, loopback only, no auth.
 
 ```
-GET  /api/status          pid, ports, proxy state, uplink/downlink, exit ip/loc
+GET  /api/status          pid, ports, proxy state, uplink/downlink, exit ip/loc,
+                          node.type/transport/label, latencies{}, auto{enabled,pinned,fail,log,last_tt}
 GET  /api/log?n=60        tail of xray.log
-GET  /api/latency         min of 3 TCP handshakes to node.json address:port
+GET  /api/latency         per-node TCP handshake x3 (20 s cache); null for hysteria2
 POST /api/core            {"action":"start"|"stop"|"restart"}
 POST /api/proxy           {"action":"on"|"off"}
 POST /api/mode            {"mode":"rule"|"global"|"direct"}
 POST /api/node            {"link":"vless://…"} or {"index":1}
-POST /api/settings        {"ads":bool,"cn_direct":bool,"autostart":bool}
+POST /api/settings        {"ads":bool,"cn_direct":bool,"autostart":bool,"auto_route":bool}
+                          auto_route:true clears the pinned flag in node.json
 POST /api/node/delete     {"index":1}
 POST /api/quit            stop core, proxy off, exit panel
 ```
@@ -96,7 +98,10 @@ POST /api/quit            stop core, proxy off, exit panel
 Every `core` / `mode` / `node` / `settings` call re-runs `make-config.py` first, then
 `xray run -test`, then starts the process, then waits up to 9 s for `10809` via `nc -z`.
 `/api/latency` measures a **TCP handshake**, so a REALITY node that handshakes but rejects
-still looks fast — it is a reachability probe, not a health check.
+still looks fast — it is a reachability probe, not a health check. That is exactly why auto-route
+does not use it: `auto_route_tick()` sends `GET /generate_204` **through** `127.0.0.1:10810` every
+15 s, needs two consecutive bad samples 5 s apart, cools down 120 s between switches, and skips
+everything while `node.json` carries `"pinned": true`.
 
 ## CLI instead of the app
 
@@ -119,6 +124,18 @@ the panel itself is the thing that is broken.
 `build-app.sh` compiles `source/main.swift`, writes `Info.plist`, copies `runtime/`, and ad-hoc
 signs (`codesign --force --deep --sign -`). It reproduces the shipped structure; the shipped
 bundle was built this way on Apple silicon. Intel is untested — the bundled `xray` is arm64 only.
+
+## Start at login
+
+`system/com.xary.app.plist` is a LaunchAgent that lives in `~/Library/LaunchAgents`:
+
+```bash
+cp system/com.xary.app.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.xary.app.plist
+```
+
+`system/com.yg.rule-server.plist` does the same for a rule server on `:6099` if you run one. The
+in-app "start at login" toggle writes the same plist, so the two paths do not fight.
 
 ## What breaks, and why
 

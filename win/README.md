@@ -66,6 +66,28 @@ spawn two cores fighting over `10809`.
 exact, `keyword:`, `regexp:`. After any edit, run `生成配置.bat` — the rules are spliced into
 `config.json` and the result is syntax-checked before the core ever sees it.
 
+## Auto-route
+
+`5-自动切换.bat` (or `auto-switch.ps1 -Watch`) keeps a candidate list in
+`scripts/auto-nodes.json` — `id`, `name`, `config`, `rank` — and switches only when the failure
+survives a second look:
+
+```powershell
+.\scripts\auto-switch.ps1 -Status        # node table: TCP latency + current exit IP
+.\scripts\auto-switch.ps1 -Once          # one check, switch if unhealthy
+.\scripts\auto-switch.ps1 -Watch         # resident loop, 60 s tick
+.\scripts\auto-switch.ps1 -Force cf      # switch now, no probe
+.\scripts\auto-switch.ps1 -Pin cf        # pin; auto-route skips while pinned
+.\scripts\auto-switch.ps1 -Unpin
+```
+
+The probe is `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204` — through the
+proxy, not at the ingress — with an 8 s threshold (`-FailTT`), a re-probe 5 s later, and a 120 s
+cooldown after any switch. Decisions append to `auto.log` with a reason, e.g.
+`[auto] 不健康 cf（超时，连续 1 次）` → `[auto] 二次探测仍不健康` → `[auto] 已切换到 tcp，1.19s`.
+
+`6-节点状态.bat` prints the same table without touching the running core.
+
 ## Two front ends, pick one
 
 `v2rayN` and `1-连接.bat` both write the same WinINet proxy keys. Running both means the second
@@ -74,12 +96,25 @@ one overwrites the first, and the symptom is "connected but pages hang".
 If you use v2rayN: **keep the Xray kernel.** mihomo and sing-box both reject this REALITY
 handshake (`REALITY authentication failed`), and the failure looks like a wrong key.
 
+## Presets and policies
+
+`presets/client-tcp.json` (REALITY/TCP, port 2053) and `presets/client-cf.json` (VLESS/WS behind
+Cloudflare Tunnel) are complete, `xray run -test`-clean configs with placeholder endpoints — they
+are the candidates auto-route rotates through, and a working starting point for `make-config.ps1`
+not covering your transport yet.
+
+`policies/routing-direct.json` merges into the `routing` section to send AI/CDN domains direct;
+`policies/deepseek-proxyoverride.reg` does the Windows-proxy half of the same job. Both are
+opt-in — nothing here is applied by default.
+
 ## Known limitations
 
 - `make-config.ps1` hardcodes `network: tcp` + `security: reality`. A VLESS-WS node (Cloudflare
   Tunnel style) needs `ws` + `tls` + empty `flow`; today that means editing `config.json` by hand
   or using the macOS path / v2rayN. Fix is [roadmap item 2](../README.md#roadmap).
-- `switch-proxy.ps1` sets `ProxyOverride` to `<local>` only. The panel survives (it is on
-  `127.0.0.1`), but the *server* address is not bypassed, so panel-adjacent management UIs on the
-  node itself will time out while the proxy is on.
+- `make-config.ps1` still has no `hysteria2` branch; `presets/` is where hand-written hy2/WS
+  configs live today.
+- `switch-proxy.ps1` bypasses the node address from the active preset in `ProxyOverride`, but a
+  *second* address (a second node, a management UI on another host) needs
+  `policies/deepseek-proxyoverride.reg` or a manual `ProxyOverride` edit.
 - `3-关闭节点.bat` kills **every** `xray.exe` on the machine, including v2rayN's.

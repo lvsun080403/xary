@@ -1,0 +1,7 @@
+{
+  "_说明": "auto-switch.ps1 的候选表。rank 小的先试；config 相对本文件所在目录。改完不必重生成 config.json，-Once 会立刻读到。",
+  "nodes": [
+    { "id": "tcp", "name": "reality-tcp",    "config": "presets\\client-tcp.json", "rank": 10 },
+    { "id": "cf",  "name": "vless-ws-cf",    "config": "presets\\client-cf.json",  "rank": 40 }
+  ]
+}

@@ -20,6 +20,9 @@ else connect to a server does not enter the repo, the Release asset, or a commit
 | panel / SSH credentials | `*_PLACEHOLDER` | — |
 | Cloudflare Tunnel ID / token | `*_PLACEHOLDER` | — |
 | local DNS resolvers | `198.51.100.20/21` | TEST-NET-2 |
+| second node / CF edge | `198.51.100.20:443` | a WS node and a TCP node must not share one literal |
+| exit IP in screenshots | `203.0.113.10` | same TEST-NET-3 value as the node, so the panel reads consistently |
+| panel screenshot | `assets/panel.png` | **synthesized** by `assets/gen_panel.py`, not a retouched photo |
 
 ## Verification, not intention
 
@@ -41,6 +44,12 @@ grep -rEn '\b([a-z0-9-]+\.)+(com|net|org|io|dev|xyz|top)\b' . | grep -vE 'exampl
 grep -rEn 'C:\\\\Users\\\\[A-Za-z0-9]+|/Users/[A-Za-z0-9]+' . | grep -vE '/Users/USER'
 ```
 
+Screenshots get the same treatment as configs. `assets/panel.png` is *generated* from
+`assets/gen_panel.py` — a panel-shaped drawing with placeholder nodes, placeholder traffic numbers
+and placeholder log lines — because pixel-patching a real screenshot failed twice: the sampled
+background, the CJK font metrics and the badge geometry never lined up, and a half-scrubbed image
+is worse than none. A drawing cannot leak what was never drawn.
+
 The last check is the one that catches the most: absolute paths in a `.ps1` log line leak a
 username long after the endpoint has been rotated.
 
@@ -51,11 +60,17 @@ Deliberate exceptions, both harmless and documented:
   connecting to the host.
 - **AS numbers / ISP names / city-level geo** in `docs/session-log.zh-CN.md` — required for the
   debugging narrative to mean anything. No IP, no hostname, no account.
+- **Node display names** (`LA-REALITY-2053`, `LA-CF-WS`) and **rule remarks** (`阻断 udp443`,
+  `AI 站点强制代理`) — labels and port numbers, no host, no credential. They are in the panel
+  drawing on purpose: a table with `node-1 / node-2` would not show what the UI actually looks
+  like.
 
 ## What a Release asset contains
 
 `xary-mac-<ver>.zip` and `xary-win-<ver>.zip` are the *sanitized* bundles: runnable binaries plus
-placeholder configs. They do **not** contain any node, key, or panel credential.
+placeholder configs. They do **not** contain any node, key, or panel credential — including
+`presets/client-tcp.json` and `presets/client-cf.json`, which ship with the same placeholders the
+repo uses, and `scripts/auto-nodes.json`, which only names files.
 
 The private "complete" backups are a different artifact entirely — real IP, UUID, public key,
 domain, SSH password — and are not published, not linked, and not referenced by any script here.

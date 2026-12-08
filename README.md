@@ -23,10 +23,13 @@ and changing OS means learning a second program.
 file you can read, diff, and commit:
 
 - **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel.
-- **Windows** — a portable folder: `xray.exe` + four `.bat` files + two `.ps1` scripts. No installer, no registry, no .NET runtime.
+- **Windows** — a portable folder: `xray.exe` + six `.bat` files + three `.ps1` scripts. No installer, no registry, no .NET runtime.
 - **Both** — the same node JSON shape, the same 13-group routing table, the same `socks5 :10809 / http :10810` ports.
 
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
+
+<p align="center"><img src="assets/panel.png" alt="the macOS panel: connection state, node list with per-node latency, routing toggles, rule counters, live log" width="100%"></p>
+<p align="center"><sub>Panel as of 1.1.0 — per-node handshake latency, auto-route log line, rule hit counters. Rendered from placeholder data.</sub></p>
 
 ## Why it exists
 
@@ -49,8 +52,11 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Control surface | local panel `http://127.0.0.1:2080` | same panel, served by the bundled runtime |
 | Core | Xray 26.11.9 (arm64) | Xray 26.11.9 (x64) |
 | Extra GUI | — | v2rayN 7.25.6, with Xray / sing-box / mihomo kernels |
-| Node source | `runtime/node.json`, `nodes.json` | `scripts/node.json` |
+| Node source | `runtime/node.json`, `nodes.json` | `scripts/node.json`, `scripts/auto-nodes.json` |
 | Rules | `runtime/routing-source.json` → generated `config.json` | `rules/rules.yaml` + `rules.json` |
+| Auto-route | `auto_route_tick()` in the panel, 15 s | `scripts/auto-switch.ps1`, 60 s |
+| Latency | TCP handshake ×3 per node, cached 20 s | same probe, `-Status` |
+| Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
 | Binaries in git | no — Release asset | no — Release asset |
 
 ## Quick start
@@ -80,11 +86,15 @@ and direct-CN. Menu-bar items mirror the same operations, plus **restart core** 
 ```
 Xary\
 ├─ app\xray.exe                 core
+├─ presets\client-tcp.json      two example configs the switcher rotates between
+├─ presets\client-cf.json       (REALITY/TCP and VLESS/WS — placeholders, replace them)
 ├─ rules\rules.yaml             the table, human-readable
 ├─ scripts\生成配置.bat          first run: create node.json, then build config.json
 ├─ scripts\1-连接.bat            start core + system proxy on
 ├─ scripts\2-断开.bat            proxy off, keep core
 ├─ scripts\3-关闭节点.bat        kill core + proxy off
+├─ scripts\5-自动切换.bat        health-check loop, switches node on sustained failure
+├─ scripts\6-节点状态.bat        node table: TCP latency + current exit IP
 └─ v2rayN\v2rayN.exe            optional GUI
 ```
 
@@ -93,6 +103,48 @@ Double-click `生成配置.bat` → fill `node.json` → double-click it again �
 
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
+
+## Auto-route
+
+A tunnel that is up is not a tunnel that works. Both sides therefore probe **through the proxy**
+(`GET /generate_204`) instead of trusting the process list, and switch nodes only when the failure
+survives a second look.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Healthy
+    Healthy --> Suspect: probe > 2.8 s or timeout
+    Suspect --> Healthy: re-probe within 5 s is fine
+    Suspect --> Switching: still bad
+    Switching --> Healthy: candidate passes, pin cleared to auto
+    Switching --> Healthy: every candidate fails — keep the old node, retry later
+    Healthy --> Pinned: user picks a node manually
+    Pinned --> Healthy: toggle auto-route on (unpins)
+```
+
+| | macOS panel | Windows `auto-switch.ps1` |
+|---|---|---|
+| Probe interval | 15 s (`AUTO_INTERVAL`) | 60 s (`-Interval`) |
+| Unhealthy threshold | 2.8 s (`AUTO_FAIL_TT`) | 8 s (`-FailTT`, REALITY handshake is 5–6 s) |
+| Debounce | one re-probe 5 s later | same |
+| Switch cooldown | 120 s | 120 s |
+| Candidate order | `_rank()`: tcp:2053 → tcp:443 → tcp:22 → ws → hysteria2 | `rank` field in `auto-nodes.json` |
+| Manual pick | pins the node (`node.json` `pinned: true`) | `-Pin tcp` / `-Unpin` |
+| Audit trail | last 6 lines in the panel + `panel.log` | `auto.log`, one line per decision |
+
+Every decision is written down with a reason, because "it switched by itself" is the least
+debuggable sentence in networking:
+
+```
+2026-12-08 14:03:15  [auto] 不健康 cf（3.41s，连续 1 次）
+2026-12-08 14:03:20  [auto] 二次探测恢复 1.34s，不切换
+2026-12-08 14:41:02  [auto] 二次探测仍不健康（超时）
+2026-12-08 14:41:04  [auto] 已切换到 reality-tcp，1.22s
+```
+
+Per-node handshake latency is measured the same way (TCP connect ×3, best of three, cached 20 s)
+and shown as a badge next to each node — green under 450 ms, amber under 750 ms, red above.
+hysteria2 shows `UDP`, because a TCP probe against a QUIC endpoint is a lie.
 
 ## The routing table
 
@@ -146,7 +198,7 @@ flowchart LR
 | Port | Purpose |
 |---|---|
 | `10809` | SOCKS5 inbound |
-| `10810` | HTTP inbound |
+| `10810` | HTTP inbound — the auto-route probe goes through this one |
 | `2080` | control panel — `GET /api/status /api/log /api/latency`, `POST /api/core /api/proxy /api/mode /api/node /api/settings /api/quit` |
 | `10085` | Xray gRPC stats API (`StatsService`) |
 
@@ -184,9 +236,12 @@ xary/
 ├─ mac/
 │  ├─ source/        main.swift · pathcheck.py · bench_node.py
 │  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
+│  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist (LaunchAgents)
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
-│  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · node.example.json
+│  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
+│  ├─ presets/       client-tcp.json · client-cf.json — candidates the switcher rotates through
+│  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
 │  └─ rules/         rules.yaml · rules.json · routing-full.json
 ├─ docs/
 │  ├─ architecture.md
@@ -194,7 +249,7 @@ xary/
 │  ├─ troubleshooting.md
 │  ├─ desensitization.md
 │  └─ session-log.zh-CN.md
-└─ assets/           banner.png · routing.png · gen_banner.py
+└─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
 ```
 
 Core binaries, `geoip.dat`, `geosite.dat`, the `.app` bundle and the whole `v2rayN/` tree are
@@ -206,6 +261,8 @@ Core binaries, `geoip.dat`, `geosite.dat`, the `.app` bundle and the whole `v2ra
   node pool, no rule auto-update, no remote profile.
 - Not a consumer installer. The macOS app is unsigned; you clear the quarantine bit yourself.
 - Not a benchmark leader. The published numbers are one link, one day, and they say so.
+- Not a failover cluster. Auto-route health-checks the configs on *this* machine — it does not
+  monitor a fleet, and it never invents a node you did not write down.
 - Not finished: `make-config.ps1` still hardcodes `tcp + reality`, so a VLESS-WS node is edited
   in `config.json` by hand. See roadmap.
 
@@ -219,9 +276,14 @@ that produced zero hits.
 - [x] One node schema across both OSes; generated `config.json`
 - [x] Panel API + menu-bar shell with clean shutdown
 - [x] 13-group routing table separated from the core
+- [x] Auto-route with debounce, cooldown and an audit log (panel + `auto-switch.ps1`)
+- [x] Per-node handshake latency in the panel, UDP-aware
+- [x] `switch-proxy.ps1`: bypass the server IP and the panel host by default
+- [x] Prebuilt app targets `macosx13.0`, so it launches on the SDK it was built with
 - [ ] Single rules generator: `rules.yaml` → `rules.json` + `routing-source.json` + v2rayN export
-- [ ] `make-config.ps1`: VLESS-WS / hysteria2 branches (currently `tcp + reality` only)
-- [ ] `switch-proxy.ps1`: bypass the server IP and panel host by default (panel times out under system proxy)
+- [ ] `make-config.ps1`: VLESS-WS / hysteria2 branches (currently `tcp + reality` only;
+      `presets/client-cf.json` is the hand-written way around it)
+- [ ] One `auto-nodes.json` schema shared by both platforms
 - [ ] Universal macOS binary (`xray` is arm64 only today)
 - [ ] `brew install --cask` tap, and a signed + notarized `.app`
 - [ ] Latency tab that graphs the last 100 probes instead of a single number

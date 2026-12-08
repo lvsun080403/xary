@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """routing-source.json (v2rayN 格式) + node.json + settings.json + mode -> config.json"""
-
 import io
 import json
 import os
@@ -20,6 +19,7 @@ def dump(obj, path):
     with io.open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(obj, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
+
 d = os.path.dirname(os.path.abspath(__file__))
 n = load(os.path.join(d, "node.json"))
 settings = {"ads": True, "cn_direct": True}
