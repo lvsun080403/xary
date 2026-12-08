@@ -1,4 +1,6 @@
 {
   "ads": true,
-  "cn_direct": true
+  "cn_direct": true,
+  "auto_route": true,
+  "skip_hysteria": true
 }

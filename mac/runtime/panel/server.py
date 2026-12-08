@@ -247,7 +247,7 @@ def save_settings(st):
 
 # ─────────────────────────── 自动选路 ───────────────────────────
 PLOG = os.path.join(PANEL, "panel.log")
-_AUTO = {"fail": 0, "last_switch": 0.0, "log": [], "last": None}
+_AUTO = {"fail": 0, "pin_fail": 0, "last_switch": 0.0, "log": [], "last": None}
 AUTO_INTERVAL = 15          # 探测间隔（秒）
 AUTO_FAIL_TT = 2.8          # 超过这个秒数视为不健康
 
@@ -309,9 +309,26 @@ def auto_route_tick():
         cur = json.load(open(os.path.join(BASE, "node.json")))
     except Exception:
         return
+    tt0 = None
     if cur.get("pinned"):
-        return                             # 手动锁定，不动
-    tt = probe_proxy()
+        # 手动锁定也要保命：连续 3 次探测失败（约 45s）自动解锁并切走
+        tt0 = probe_proxy()
+        _AUTO["last"] = tt0
+        if tt0 is not None and tt0 <= AUTO_FAIL_TT:
+            _AUTO["pin_fail"] = 0
+            return
+        _AUTO["pin_fail"] = _AUTO.get("pin_fail", 0) + 1
+        alog("锁定节点 %s 不健康（%s，第 %d 次）" % (
+            cur.get("name"), "超时" if tt0 is None else "%.2fs" % tt0, _AUTO["pin_fail"]))
+        if _AUTO["pin_fail"] < 3:
+            return
+        _AUTO["pin_fail"] = 0
+        cur["pinned"] = False
+        json.dump(cur, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
+        alog("锁定节点连续失败，解除锁定交给自动选路")
+    else:
+        tt0 = None
+    tt = tt0 if tt0 is not None else probe_proxy()
     _AUTO["last"] = tt
     if tt is not None and tt <= AUTO_FAIL_TT:
         if _AUTO["fail"]:
@@ -335,7 +352,17 @@ def auto_route_tick():
         return
     ns = load_nodes()
     cur_key = (cur.get("address"), int(cur.get("port") or 0))
-    cands = [n for n in ns if (n.get("address"), int(n.get("port") or 0)) != cur_key]
+    skipped = 0
+    cands = []
+    for n in ns:
+        if (n.get("address"), int(n.get("port") or 0)) == cur_key:
+            continue
+        if n.get("type") == "hysteria2" and load_settings().get("skip_hysteria", True):
+            skipped += 1          # UDP 被限的线路不再参与切换，避免白白耗掉几分钟
+            continue
+        cands.append(n)
+    if skipped:
+        alog("跳过 %d 个 hysteria2 候选（settings.skip_hysteria）" % skipped)
     cands.sort(key=_rank)
     alog("开始故障切换，候选 %d 个" % len(cands))
     for n in cands:

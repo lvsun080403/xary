@@ -1,7 +1,7 @@
-# Xary 代理会话归档（2026-12-07 → 2026-12-08）
+﻿# Xary 代理会话归档（2026-12-07 → 2026-12-08）
 
 > 会话目标：把一条 VLESS/REALITY 链接在 macOS 上配好、做成可双击运行的 `.app`，并在链路劣化后完成排障、换协议、最终切到 Cloudflare Tunnel 跑通。
-> 全部时间均为 Asia/Shanghai。服务器 203.0.113.10（RackNerd，3x-ui 面板 30502）。
+> 全部时间均为 Asia/Shanghai。服务器 203.0.113.10（VPS，3x-ui 面板 30502）。
 
 ---
 
@@ -20,7 +20,7 @@ vless://00000000-0000-4000-8000-000000000000@203.0.113.10:443
   ?encryption=none&flow=xtls-rprx-vision&fp=chrome
   &pbk=PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER000
   &security=reality&sid=000000&sni=www.cloudflare.com
-  &spx=/9ae8d3c9524a950&type=tcp#LA-REALITY
+  &spx=/SPX_PLACEHOLDER&type=tcp#LA-REALITY
 ```
 
 ### Xray 26.11.9 的坑（逐个踩过）
@@ -86,7 +86,7 @@ Contents/Resources/runtime/
 4. **不是 REALITY 参数**：参数错会回落真实站点并报证书错误；实际是 TCP 连上、TLS 之后静默超时。xray debug 日志停在
    `XtlsFilterTls found tls client hello! 325` → `XtlsPadding 325 720 0` 之后无任何回包。
 5. **不是单机 Wi-Fi**：同一时刻同一条 Wi-Fi 打 Cloudflare 仅 0–5% 丢包。
-6. **真正的差异在运营商**：Windows 出口 `218.107.x.x`（电信）稳定，Mac 出口 `112.48.x.x`（移动 CMNET，traceroute 前 12 跳全是 `221.183.x`）对同 IP 的 443/2053 大包抑制明显。
+6. **真正的差异在运营商**：Windows 出口 `198.51.100.61`（电信）稳定，Mac 出口 `198.51.100.62`（移动 CMNET，traceroute 前 12 跳全是 `198.51.100.x`）对同 IP 的 443/2053 大包抑制明显。
 
 ---
 
@@ -168,7 +168,7 @@ curl -x http://127.0.0.1:10810 https://api.ipify.org                    # 期望
 
 ### 6.2 链路体检脚本
 
-`~/Documents/deepseek-harness/default-workspace/xary-native/pathcheck.py`
+`source/pathcheck.py`（仓库内）
 
 ```bash
 python3 pathcheck.py 203.0.113.10 443

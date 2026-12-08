@@ -130,7 +130,15 @@ stateDiagram-v2
 | Switch cooldown | 120 s | 120 s |
 | Candidate order | `_rank()`: tcp:2053 → tcp:443 → tcp:22 → ws → hysteria2 | `rank` field in `auto-nodes.json` |
 | Manual pick | pins the node (`node.json` `pinned: true`) | `-Pin tcp` / `-Unpin` |
+| Pinned watchdog | 3 failed probes ≈45 s → unpin, back to auto | n/a (`-Pin` holds until changed) |
+| Dead-protocol skip | `settings.skip_hysteria`: hy2 dropped from candidates | `rank` in `auto-nodes.json` |
 | Audit trail | last 6 lines in the panel + `panel.log` | `auto.log`, one line per decision |
+
+A pin is a promise the network does not always keep. The pinned node is therefore still probed
+once per round; three failures in a row and the panel unpins it rather than letting a single dead
+endpoint hold the whole machine hostage. Failover candidates also skip hysteria2 by default
+(`settings.skip_hysteria`): its TCP port accepts a handshake even when the QUIC path is being
+throttled to zero, which is exactly the case where a probe lies and a switch wastes minutes.
 
 Every decision is written down with a reason, because "it switched by itself" is the least
 debuggable sentence in networking:

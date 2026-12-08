@@ -1,4 +1,4 @@
-<p align="center">
+﻿<p align="center">
   <img src="assets/banner.png" alt="Xary — 一个内核，两个系统" width="100%">
 </p>
 
@@ -152,7 +152,13 @@ stateDiagram-v2
 | 切换冷却 | 120 s | 120 s |
 | 候选顺序 | `_rank()`：tcp:2053 → tcp:443 → tcp:22 → ws → hysteria2 | `auto-nodes.json` 里的 `rank` |
 | 手动指定 | 写 `node.json` 的 `pinned: true` | `-Pin tcp` / `-Unpin` |
+| 锁定看门狗 | 连续 3 次探测失败（≈45 s）自动解锁 | 无（`-Pin` 需手动解除） |
+| 死协议跳过 | `settings.skip_hysteria`：候选剔除 hy2 | `auto-nodes.json` 的 `rank` |
 | 审计 | 面板显示最近 6 行 + `panel.log` | `auto.log`，每个决策一行 |
+
+锁定是一种网络不一定会兑现的承诺。被锁的节点每轮仍会探一次，连续三次失败就自动解锁，
+而不是让一个已经死掉的端点拖住整台机器。故障切换默认还会跳过 hysteria2（`settings.skip_hysteria`）：
+它的 TCP 端口在 QUIC 数据面被限成 0 字节时照样能握手，正是"探测会说谎、切换会白等几分钟"的那类情况。
 
 每次决策都落一行原因——"它自己换了节点"是网络里最难查的一句话：
 
@@ -219,7 +225,7 @@ Windows 侧用法：
 换到移动 CMNET 出口的 Mac 上就成了上面这组数。差异不在 Xary，也不在 REALITY 参数。
 
 > 非软件 / 非 MTU / 非客户端实现 / 非 REALITY 参数 —— 差异在运营商：
-> Windows 出口电信 `218.107.x.x` 稳定；Mac 出口移动 CMNET `112.48.x.x`
+> Windows 出口电信 `198.51.100.61` 稳定；Mac 出口移动 CMNET `198.51.100.62`
 > 对 443、2053 的大包有抑制。
 
 只贴跑得好的那次，下一个人遇到烂线路就没有对照组。

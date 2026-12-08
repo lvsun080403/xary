@@ -39,11 +39,11 @@ trusting the file.
 | `nodes.json` | user | panel, on link import | list; switching rewrites `node.json` |
 | `routing-source.json` | repo | — | v2rayN `RoutingItem` array, 13 items |
 | `rules-active.json` | generated | `make-config.py` | what the panel lists: `{remark, tag, count}` |
-| `settings.json` | user | panel | `ads`, `cn_direct`, `auto_route` |
+| `settings.json` | user | panel | `ads`, `cn_direct`, `auto_route`, `skip_hysteria` |
 | `mode.txt` | user | panel | `rule` / `global` / `direct` |
 | `config.json` | generated | `make-config.py` | never hand-edited; rebuilt on every core call |
 | `xray.pid`, `xray.log`, `panel.log` | runtime | core/panel | log rotates at 5 MB on start |
-| `node.json` → `pinned` | user | panel | manual node pick; blocks auto-route until cleared |
+| `node.json` → `pinned` | user | panel | manual node pick; watched, auto-cleared after 3 failed probes |
 
 `config.json` being a build artifact is the load-bearing decision: it means the panel can change
 mode, node, or rule toggles and be *certain* the running core matches the UI, because it rebuilds
@@ -53,8 +53,10 @@ and re-validates before every start.
 
 A background thread (`_auto_worker`, every `AUTO_INTERVAL = 15 s`) runs `auto_route_tick()`:
 
-1. Skip when `settings.auto_route` is off, when the core is not running, or when `node.json`
-   carries `pinned` (a manual pick wins over automation).
+1. Skip when `settings.auto_route` is off or the core is not running. A node carrying
+   `pinned` is not skipped — it is *watched*: probed once per round, and after three consecutive
+   failures (`_AUTO["pin_fail"]`) the pin is cleared in `node.json` and control falls through to
+   normal failover. A manual pick should not be able to make the machine unreachable.
 2. `probe_proxy()` — `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204`,
    returning `time_total` or `None`. Probing *through* the proxy is the whole point: a live
    process with a dead tunnel must not read as healthy.
@@ -62,8 +64,12 @@ A background thread (`_auto_worker`, every `AUTO_INTERVAL = 15 s`) runs `auto_ro
    failing.
 4. Otherwise increment; on the first failure re-probe after 5 s. A single bad sample is a network
    hiccup, not a reason to drop a working session.
-5. Still bad → sort candidates by `_rank()` (hysteria2 last at 90+, ws at 40, tcp ports
-   2053/443/22 at 10/20/30), then for each: `set_active()` + restart the core, `probe_proxy()`
+5. Build the candidate list, dropping hysteria2 when `settings.skip_hysteria` is true (the
+   default) and logging how many were dropped. A hy2 endpoint handshakes over TCP even when its
+   QUIC data path is throttled to zero bytes, so keeping it in the list costs 3–5 minutes of
+   pointless switching before the truth shows up.
+6. Sort candidates by `_rank()` (ws at 40, tcp ports 2053/443/22 at 10/20/30), then for each:
+   `set_active()` + restart the core, `probe_proxy()`
    again after 2 s, stop at the first candidate that answers. A 120 s cooldown prevents flapping.
 
 Log lines carry a reason (`不健康 …`, `二次探测恢复 …`, `已切换到 …`), land in `panel.log`, and the

@@ -140,7 +140,7 @@ text((808, 190), "1.81 MB", f(CJK_B, 11), TXT)
 card(600, 230, 556, 186)
 text((616, 242), "快捷开关", f_h, DIM)
 switches = [("广告拦截", "geosite:category-ads-all → block"), ("国内直连", "CN 域名 / IP 不走代理"),
-            ("开机自启", "登录时启动 · launchd"), ("自动选路", "14:03:15 [auto] 二次探测恢复 1.34s，不切换")]
+            ("开机自启", "登录时启动 · launchd"), ("自动选路", "15s/轮 · 复探不过才切 · 跳过 hy2 候选")]
 sy = 268
 for name, sub in switches:
     text((616, sy), name, f_b, TXT)

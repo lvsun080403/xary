@@ -84,3 +84,11 @@ is a single leftover `node.json` and it is not visible in a diff of a binary blo
    them, but a `git add -f` defeats that.
 3. Treat `docs/session-log.zh-CN.md` as history, not as a template: it documents a real incident
    with values already replaced.
+
+## Session archive
+
+`docs/session-log.zh-CN.md` is a real debugging timeline, so it needs the same treatment as a
+config file: server addresses become `203.0.113.10`, the Cloudflare node becomes `sub.example.com`,
+UUIDs and keys are placeholders, and **carrier-side IPs from traceroute output are rewritten too**
+(`198.51.100.61/.62`) — an ISP address says which city and which access network the author was on.
+Local paths (`~/Documents/...`) are replaced with repository-relative ones.

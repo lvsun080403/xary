@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.0 — 2026-12-08
+
+Two failure modes that auto-route could not survive: a pinned node that quietly dies, and a
+protocol whose TCP port accepts the handshake while its UDP path moves zero bytes.
+
+### Added
+
+- **Pin watchdog.** A manually pinned node used to switch auto-route off entirely — pin a node,
+  watch it die, and every subsequent request times out with no recourse. The pinned node is now
+  probed once per round; three consecutive failures (≈45 s) clear the pin, log
+  `锁定节点连续失败，解除锁定交给自动选路`, and hand control back to failover
+  (`_AUTO["pin_fail"]`).
+- **`settings.skip_hysteria`** (default `true`). hysteria2 candidates are dropped from the
+  failover list, and the reason is logged: `跳过 N 个 hysteria2 候选（settings.skip_hysteria）`.
+  The case this exists for: a hy2 endpoint answers on TCP 443, so the probe can pass, while the
+  QUIC data plane is rate-limited to nothing — failover would burn 3–5 minutes discovering it.
+  Set it to `false` on networks where UDP is intact.
+- `docs/session-log.zh-CN.md` — the full build-and-debug archive this project grew out of:
+  30 hours across two networks, six falsified hypotheses (MTU black hole, client implementation,
+  REALITY parameters, Wi-Fi, …), the field-level Xray 26.11.9 traps table, and the reuse commands.
+
+### Changed
+
+- `settings.json` ships `auto_route` and `skip_hysteria` explicitly, so a fresh install has the
+  intended behaviour instead of relying on defaults buried in code.
+- The session log replaced an earlier, shorter copy — one document, no duplicates.
+
+### Fixed
+
+- `start_core()` still regenerates `config.json` when it is missing, so an install that was copied
+  without a generated config boots instead of failing `xray run -test`.
+
 ## 1.1.0 — 2026-12-08
 
 Auto-route, per-node latency, and a build that launches on the macOS version it claims.

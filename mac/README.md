@@ -100,8 +100,14 @@ Every `core` / `mode` / `node` / `settings` call re-runs `make-config.py` first,
 `/api/latency` measures a **TCP handshake**, so a REALITY node that handshakes but rejects
 still looks fast — it is a reachability probe, not a health check. That is exactly why auto-route
 does not use it: `auto_route_tick()` sends `GET /generate_204` **through** `127.0.0.1:10810` every
-15 s, needs two consecutive bad samples 5 s apart, cools down 120 s between switches, and skips
-everything while `node.json` carries `"pinned": true`.
+15 s, needs two consecutive bad samples 5 s apart, and cools down 120 s between switches.
+
+`node.json` `"pinned": true` no longer freezes automation. The pinned node is probed each round and
+the pin is dropped after three consecutive failures (≈45 s), because a manual choice should not be
+able to leave the machine with no working exit at all. `settings.json` also accepts
+`"skip_hysteria": true` (default) to keep hysteria2 out of the failover list: such an endpoint can
+complete a TCP handshake while its QUIC path delivers zero bytes, which is the exact shape of a
+probe that lies.
 
 ## CLI instead of the app
 
