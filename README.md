@@ -104,6 +104,10 @@ Double-click `生成配置.bat` → fill `node.json` → double-click it again �
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
 
+Prefer a window to a `.bat` file? [docs/v2rayn.md](docs/v2rayn.md) covers the GUI path end to end:
+which v2rayN version, why only its Xray core can speak REALITY, and how to import
+`win/policies/v2rayn-routing.json` so the GUI enforces the same routing policy as the scripts.
+
 ## Auto-route
 
 A tunnel that is up is not a tunnel that works. Both sides therefore probe **through the proxy**

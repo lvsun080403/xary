@@ -96,6 +96,9 @@ one overwrites the first, and the symptom is "connected but pages hang".
 If you use v2rayN: **keep the Xray kernel.** mihomo and sing-box both reject this REALITY
 handshake (`REALITY authentication failed`), and the failure looks like a wrong key.
 
+Full GUI walkthrough, including importing `policies/v2rayn-routing.json` so the window and the
+scripts enforce the same rules: [../docs/v2rayn.md](../docs/v2rayn.md).
+
 ## Presets and policies
 
 `presets/client-tcp.json` (REALITY/TCP, port 2053) and `presets/client-cf.json` (VLESS/WS behind

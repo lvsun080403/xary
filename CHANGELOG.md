@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.0 — 2026-12-09
+
+The scripts are the interface, and that is the problem for anyone who has never edited a
+`vless://` link. This release documents the GUI path properly and ships the routing preset it
+needs — no binaries.
+
+### Added
+
+- `docs/v2rayn.md` — using Xary through v2rayN: version pinned (7.25.6), which of its three cores
+  can actually speak REALITY (only Xray), the import steps, and the failure mode where both front
+  ends fight over `HKCU\...\Internet Settings` and nothing loads.
+- `win/policies/v2rayn-routing.json` — the routing policy in v2rayN's own format:
+  DeepSeek direct, CN domestic direct (`.cn` plus the usual CDN / short-video / streaming
+  domains), everything else proxied, `domainStrategy: IPIfNonMatch`.
+- README (both languages) and `win/README.md` now link the GUI path from the Windows section
+  instead of mentioning v2rayN in passing.
+
+### Changed
+
+- v2rayN is **not** bundled. It is GPL-3.0 software distributed by its own project; a 347 MB
+  copy inside this repository would be a licence obligation and a clone nobody wants. The docs
+  point at the upstream release instead.
+
+### Fixed
+
+- Nothing in the runtime changed. `rules.yaml`, `rules.json`, `make-config.ps1`,
+  `auto-switch.ps1` and the presets are byte-identical to 1.2.0 — a 12-09 snapshot offered older
+  copies of these (pre-auto-route, `wsSettings.headers.Host` instead of `wsSettings.host`);
+  they were compared file by file and rejected.
+
 ## 1.2.0 — 2026-12-08
 
 Two failure modes that auto-route could not survive: a pinned node that quietly dies, and a
