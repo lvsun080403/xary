@@ -610,8 +610,15 @@ class H(BaseHTTPRequestHandler):
                     ok, msg = False, "unknown action"
             return self._send(200, {"ok": ok, "msg": msg, "status": status()})
         if p.path == "/api/proxy":
+            want = body.get("action") == "on"
             with _lock:
-                st = proxy_set(body.get("action") == "on")
+                st = proxy_set(want)
+            try:
+                cfg = load_settings()
+                cfg["system_proxy"] = want
+                save_settings(cfg)
+            except Exception:
+                pass
             return self._send(200, {"ok": True, "proxy": st})
         if p.path == "/api/mode":
             m = body.get("mode")
@@ -674,10 +681,25 @@ class H(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
 
+
+def restore_proxy():
+    """面板启动时按 settings.system_proxy 恢复系统代理，避免重启后浏览器直连"""
+    try:
+        st = load_settings()
+    except Exception:
+        return
+    want = st.get("system_proxy")
+    if want is None:
+        return
+    proxy_set(bool(want))
+    alog("恢复系统代理: %s" % ("开" if want else "关"))
+
+
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     print(f"Xary Panel -> http://127.0.0.1:{PORT}")
     ensure_autostart_loaded()
+    restore_proxy()
     threading.Thread(target=_warmer, daemon=True).start()
     threading.Thread(target=_auto_worker, daemon=True).start()
     srv.serve_forever()

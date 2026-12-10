@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.1 — 2026-12-10
+
+### Panel
+
+- **System proxy survives a restart.** The switch writes `settings.json` on every flip, and
+  `restore_proxy()` re-applies it when the panel starts. Before this, relaunching the app left the
+  core running with the browser pointed straight at the internet — easy to misread as a broken
+  tunnel, only visible in `networksetup -getwebproxy`.
+
+### Tooling
+
+- `mac/source/bench_gpt.py` — measures what the tunnel is actually for: per-node ChatGPT path, with
+  TLS handshake p50/p90/max, TTFB, connection jitter and HTTP code counts over `curl` through
+  `10810`. `--all` walks every node (and leaves you on the last one).
+
 ## 1.4.0 — 2026-12-10
 
 The routing table stopped guessing from the URL suffix. "Domestic" is now decided by origin:

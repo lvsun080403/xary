@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="assets/banner.png" alt="Xary — 一个内核，两个系统" width="100%">
 </p>
 
@@ -84,6 +84,10 @@ open ~/Applications/XaryNative.app
 
 系统代理走 `networksetup`，同时写 web / secure-web / socks 三项，并设置
 `-setproxybypassdomains 127.0.0.1 localhost *.local 169.254/16 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12`。
+
+每次开关都会把状态写进 `settings.json`，面板启动时按它恢复。没有这一步时，重启 App 会把浏览器
+悄悄切回直连、而内核还在跑 —— 症状是「代理坏了」，直到你去看 `networksetup -getwebproxy`。
+同一个文件还存着广告拦截、国内直连、自动选路三个开关，所以面板总是回到你离开时的状态。
 
 ### Windows
 

@@ -81,6 +81,12 @@ Panel buttons: **start / restart / stop core**, **system proxy on/off**, toggles
 and direct-CN. Menu-bar items mirror the same operations, plus **restart core** and **quit**
 (which turns the proxy off before it exits — no orphaned `xray` process holding `10809`).
 
+The system-proxy state is written to `settings.json` on every flip and re-applied when the panel
+starts. Without that, restarting the app silently dropped the browser back to a direct connection
+while the core kept running — the kind of failure that looks like "the proxy is broken" until you
+check `networksetup -getwebproxy`. The same file holds the toggles, so the panel always comes back
+to the state you left it in.
+
 ### Windows
 
 ```
@@ -264,7 +270,7 @@ If you only ever publish the good run, the next person with a broken path has no
 ```
 xary/
 ├─ mac/
-│  ├─ source/        main.swift · pathcheck.py · bench_node.py
+│  ├─ source/        main.swift · pathcheck.py · bench_node.py · bench_gpt.py
 │  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
 │  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist (LaunchAgents)
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime

@@ -2,5 +2,6 @@
   "ads": true,
   "cn_direct": true,
   "auto_route": true,
-  "skip_hysteria": true
+  "skip_hysteria": true,
+  "system_proxy": true
 }

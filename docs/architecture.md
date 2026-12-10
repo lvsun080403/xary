@@ -37,13 +37,17 @@ trusting the file.
 |---|---|---|---|
 | `node.json` | user | you, or `POST /api/node` | active node |
 | `nodes.json` | user | panel, on link import | list; switching rewrites `node.json` |
-| `routing-source.json` | repo | — | v2rayN `RoutingItem` array, 13 items |
+| `routing-source.json` | repo | — | v2rayN `RoutingItem` array, 7 items |
 | `rules-active.json` | generated | `make-config.py` | what the panel lists: `{remark, tag, count}` |
-| `settings.json` | user | panel | `ads`, `cn_direct`, `auto_route`, `skip_hysteria` |
+| `settings.json` | user | panel | `ads`, `cn_direct`, `auto_route`, `skip_hysteria`, `system_proxy` |
 | `mode.txt` | user | panel | `rule` / `global` / `direct` |
 | `config.json` | generated | `make-config.py` | never hand-edited; rebuilt on every core call |
 | `xray.pid`, `xray.log`, `panel.log` | runtime | core/panel | log rotates at 5 MB on start |
 | `node.json` → `pinned` | user | panel | manual node pick; watched, auto-cleared after 3 failed probes |
+
+`system_proxy` closes the one gap the other entries open: the toggles survived a restart but the
+system proxy did not, so the core came back up with nothing pointed at it. The panel now re-applies
+`proxy_set()` on start, which is why `settings.json` owns that key instead of `mode.txt`.
 
 `config.json` being a build artifact is the load-bearing decision: it means the panel can change
 mode, node, or rule toggles and be *certain* the running core matches the UI, because it rebuilds
