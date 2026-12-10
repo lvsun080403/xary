@@ -121,3 +121,21 @@ points with explicit thresholds: **loss < 2 % and TCP/TLS both complete → heal
 | `curl` prints `000`, browser works | schannel revocation check over the proxy | add `--ssl-no-revoke` |
 | bypass list resets itself | v2rayN rewrites `ProxyOverride` on every system-proxy change | run one front end — routing is decided by xray, not by WinINet |
 | mojibake in a `.bat` window | file re-saved as UTF-8 | keep GBK, or use the ASCII-named `build-config.bat` / `connect.bat` aliases |
+
+### `1-连接.bat` says the proxy is on but every site fails
+
+The launcher used to enable the system proxy immediately after starting `xray` in the background.
+If the core was slow (first start after a config rebuild) or died, the registry still pointed at a
+port nobody was listening on — and Windows shows that as a plain connection failure, not as "proxy
+is down".
+
+Since 1.4.2 `switch-proxy.ps1 on` blocks until the port answers:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\switch-proxy.ps1 on -WaitSec 30
+```
+
+Exit code `2` means the port never opened; the script has already turned the proxy back off and
+printed both the log path and the command to test the config. Run that command first — a bad
+`config.json` is the usual reason the core refuses to start.
+

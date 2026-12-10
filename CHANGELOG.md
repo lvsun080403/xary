@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.2 — 2026-12-10
+
+### Windows launcher
+
+- **`switch-proxy.ps1 on` waits for the core before touching the registry.** `1-连接.bat` starts
+  `xray` in the background and flipped the system proxy on the next line, which is a race: for the
+  first second or two every request went to a port nothing was listening on, and if the core failed
+  to start, the machine stayed pointed at a dead proxy with no message. The switch now polls the
+  HTTP port (`node.json.httpPort`, default 10810) for up to `-WaitSec` seconds (15 by default), and
+  on timeout it *disables* the proxy, prints the log path and the `xray run -test` command, then
+  exits 2. `1-连接.bat` turns that exit code into a readable line instead of claiming success.
+
+Both failure modes are the same bug seen from two sides: the script reported intent ("proxy on")
+instead of state ("something is listening").
+
 ## 1.4.1 — 2026-12-10
 
 ### Panel
