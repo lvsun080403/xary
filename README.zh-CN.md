@@ -16,7 +16,7 @@
 
 **Xary 把「内核、外壳、分流表」拆成三件互不绑定的东西。**
 
-同一份节点描述、同一张 13 组分流表、同一组本地端口（socks5 `10809` / http `10810`），
+同一份节点描述、同一张按归属地判断的分流表、同一组本地端口（socks5 `10809` / http `10810`），
 macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` 加三个 `.ps1`。
 换系统不用重新学一套配置，改一条规则不用重装整个客户端。
 
@@ -36,7 +36,6 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 |---|---|---|
 | [`win/rules/rules.yaml`](win/rules/rules.yaml) | 人 | 带注释的规则源 |
 | [`win/rules/rules.json`](win/rules/rules.json) | `make-config.ps1` | 机器版，拼进 `config.json` |
-| [`win/rules/routing-full.json`](win/rules/routing-full.json) | v2rayN 导入 | 完整 13 条 `RoutingItem` |
 | [`mac/runtime/routing-source.json`](mac/runtime/routing-source.json) | `make-config.py` | macOS 侧同构规则 |
 
 另一个原因是排障。握手在一台机器上通、另一台上不通时，你要的是内核 stdout、命中的规则、三段耗时，
@@ -189,80 +188,50 @@ Windows 侧用法：
 ## 分流表
 <p align="center"><img src="assets/routing.png" alt="一次请求的三个出口" width="100%"></p>
 
-13 组，自上而下首条命中优先，兜底 `tcp,udp → proxy`：
+7 条，自上而下首条命中优先，兜底 `tcp,udp → proxy`：
 
-| # | 组 | 去向 | 条数 |
+| # | 判据 | 去向 | 为什么 |
 |---|---|---|---|
-| 1 | 阻断 UDP/443 | `block` | 1 |
-| 2 | 广告域名 | `block` | 62 |
-| 3 | Telegram + 流媒体解锁 | `proxy` | 32 |
-| 4 | AI 站点（OpenAI / Claude / Gemini / Cursor…） | `proxy` | 24 |
-| 5 | Google | `proxy` | 1 |
-| 6 | 局域网 IP / 域名 | `direct` | 2 |
-| 7 | 中国公共 DNS（IP / 域名） | `direct` | 40 |
-| 8 | 国内流媒体（B 站 / 爱奇艺 / 优酷 / 抖音…） | `direct` | 33 |
-| 9 | 游戏平台 + 下载 CDN | `direct` | 26 |
-| 10 | 其余国内（geoip + geosite 双判定） | `direct` | 2 |
+| 1 | `port: 443` + `network: udp` | `block` | QUIC 在丢包链路上会静默失败 |
+| 2 | `geosite:category-ads-all` | `block` | 跟踪域名，一次库查询搞定 |
+| 3 | `geoip:private` / `geosite:private` | `direct` | 路由器、NAS、打印机不该出国 |
+| 4 | `deepseek.com` / `.ai` / `deepseeksvc.com` | `direct` | API 不走隧道更快也更稳 |
+| 5 | `geosite:cn` + `regexp:\.cn$` + libtv/liblib | `direct` | 按归属地，不按后缀 |
+| 6 | `geoip:cn` | `direct` | 域名库没收录、但机房在国内的站 |
+| 7 | 其余全部 | `proxy` | |
 
-**为什么第一条就断 UDP/443**：QUIC 在丢包链路上失败是静默的 —— 浏览器选了 HTTP/3，
-页面就是打不开，而 TCP 本来能通。先断掉，逼它回落到 TCP。
-这一条在移动网络的 443 抑制场景里救过一次现场，见 session log。
+### 后缀不等于归属地
 
-面板上的两个开关按 `Remarks` 关键字过滤规则：`广告` 命中第 2 组，
-`中国` / `国内` 命中第 6–10 组，所以关掉「国内直连」= 全部走代理。
+1.3.0 之前「国内」是一张手写名单：117 条域名 + `regexp:\.cn$`。这个洞有个很好记的形状：
+`libtv.com` 解析到阿里云北京（AS37963），是纯国内站，但它是 `.com`、也不在任何名单里，于是
+428 MB 的安装包绕道洛杉矶，12.8 KB/s。换成按归属地判断后，同一条请求 **0.65 s**，直连。
 
-## 实测（不是宣传数字）
+两边并不对称，这也是 `\.cn$` 能留下来的原因：
 
-校园网、笔记本 → 洛杉矶节点、Cloudflare Tunnel 链路，2026-12-08 09:38：
+- `.cn` 由 CNNIC 管理、注册需实名，境外服务几乎不会用 —— 整个后缀全直连是安全的。
+- `.com` 是全球后缀，`google.com`、`chatgpt.com`、`openai.com` 全是 `.com`。按后缀直连不是
+  误伤几个站，而是把代理关掉。
 
-| 项目 | 结果 |
-|---|---|
-| DNS | `198.51.100.20/21`，两个解析器 |
-| 根路径 | `404`（正常，Tunnel 只代理一条路径） |
-| WS 升级 | `101 Switching Protocols` |
-| 出口 | US / LAX，RTT ≈ 70 ms |
-| `generate_204` ×3 | 1.22 s / 1.26 s / 1.40 s |
-| 10 MB 下载 | 2.34 s ≈ 34 Mbps |
-| 第二轮 | 4.28 MB/s |
+所以判据换成归属地：域名走 `geosite:cn`，地址走 `geoip:cn`，`domainStrategy: IPIfNonMatch`
+只在域名规则没命中时才付出一次 DNS 解析的代价。
 
-延迟很难看，而且是故意贴出来的：同一份配置在电信出口的 Windows 上稳定 70 ms，
-换到移动 CMNET 出口的 Mac 上就成了上面这组数。差异不在 Xary，也不在 REALITY 参数。
+### 两个数据文件是配置的一部分
 
-> 非软件 / 非 MTU / 非客户端实现 / 非 REALITY 参数 —— 差异在运营商：
-> Windows 出口电信 `198.51.100.61` 稳定；Mac 出口移动 CMNET `198.51.100.62`
-> 对 443、2053 的大包有抑制。
+`geosite.dat`（11.2 MB）与 `geoip.dat`（16.0 MB）就是上面两个标签读的库。它们不在 git 里，
+也不是可选项：只把 `client-*.json` 拷到新机器而漏掉数据文件，内核会直接拒绝启动，报错读起来
+跟 JSON 写错了一模一样。建议每季度从
+[Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) 覆盖更新一次。
 
-只贴跑得好的那次，下一个人遇到烂线路就没有对照组。
+四个文件、一个含义 —— 暂时如此：
 
-## 仓库结构
+| 文件 | 谁读它 | 作用 |
+|---|---|---|
+| [`win/rules/rules.yaml`](win/rules/rules.yaml) | 人 | 带注释的规则源，上面那段故障写在这里 |
+| [`win/rules/rules.json`](win/rules/rules.json) | `make-config.ps1` | 机器版，拼进 `config.json`；兜底那条由脚本追加 |
+| [`win/policies/v2rayn-routing.json`](win/policies/v2rayn-routing.json) | v2rayN 导入 | 同一张表，完整的 `routing` 对象 |
+| [`mac/runtime/routing-source.json`](mac/runtime/routing-source.json) | `make-config.py` | macOS 侧同构规则，外加面板的广告 / 国内直连开关 |
 
-```
-xary/
-├─ mac/
-│  ├─ source/        main.swift · pathcheck.py · bench_node.py
-│  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
-│  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist（LaunchAgent）
-│  └─ build-app.sh   用 source + runtime 组装 XaryNative.app
-├─ win/
-│  ├─ scripts/       *.bat（GBK）· make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
-│  ├─ presets/       client-tcp.json · client-cf.json —— 自动切换轮换的候选
-│  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg —— 「让这个应用不走隧道」
-│  └─ rules/         rules.yaml · rules.json · routing-full.json
-├─ docs/
-│  ├─ architecture.md
-│  ├─ routing.md
-│  ├─ troubleshooting.md
-│  ├─ desensitization.md
-│  └─ session-log.zh-CN.md
-└─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
-```
-
-## 这玩意儿不是什么
-
-- 不是订阅管理器。一次一个分享链接（`POST /api/node {"link":"vless://…"}`），没有节点池、没有规则自动更新、没有远端配置。
-- 不是开箱安装包。macOS 应用未签名，quarantine 要自己清；Windows 解压即用但不写注册表，也就没有「开机自启」以外的系统集成。
-- 不是跑分选手。上面的数字是一条线路、一天、一种网络，而且写清楚了。
-- 不是故障转移集群。自动选路只体检**本机**这几份配置，不监控机群，也不会凭空造出一个你没写过的节点。\n- 没做完。`make-config.ps1` 仍然硬编码 `tcp + reality`，VLESS-WS 节点走 `presets/client-cf.json` 这条手工路径。这些都列在路线图里，而不是藏起来。
+把这四个收敛成一个生成器是[路线图第 1 条](#路线图) —— 这是当前布局真正的弱点，写出来而不是藏起来。
 
 仓库里全部是占位数据（`203.0.113.10`、`sub.example.com`、`00000000-0000-4000-8000-000000000000`），
 没有任何可用端点或凭据。替换表和「命中数 = 0」的核对过程见
@@ -272,7 +241,8 @@ xary/
 
 - [x] 两个系统共用一套节点结构与生成式 `config.json`
 - [x] 面板 API + 菜单栏外壳 + 干净退出
-- [x] 13 组分流表与内核解耦
+- [x] 分流表与内核解耦
+- [x] 判据换成归属地（`geosite:cn` + `geoip:cn`），不再靠手写名单
 - [x] 自动选路：抖动抑制、冷却、审计日志（面板 + `auto-switch.ps1`）
 - [x] 每节点握手延迟，UDP 节点单独标注
 - [x] `switch-proxy.ps1` 默认绕过服务器 IP 与面板域名

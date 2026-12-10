@@ -7,60 +7,30 @@
   {
     "remark": "拦截广告域名",
     "tag": "block",
-    "count": 62
-  },
-  {
-    "remark": "Telegram+流媒体解锁强制代理",
-    "tag": "proxy",
-    "count": 32
-  },
-  {
-    "remark": "AI站点强制代理",
-    "tag": "proxy",
-    "count": 24
-  },
-  {
-    "remark": "代理Google",
-    "tag": "proxy",
     "count": 1
   },
   {
-    "remark": "绕过局域网IP",
+    "remark": "局域网IP直连",
     "tag": "direct",
     "count": 1
   },
   {
-    "remark": "绕过局域网域名",
+    "remark": "局域网域名直连",
     "tag": "direct",
     "count": 1
   },
   {
-    "remark": "绕过中国公共DNSIP",
+    "remark": "DeepSeek 直连",
     "tag": "direct",
-    "count": 35
+    "count": 3
   },
   {
-    "remark": "绕过中国公共DNS域名",
+    "remark": "国内域名直连",
     "tag": "direct",
-    "count": 5
+    "count": 7
   },
   {
-    "remark": "国内流媒体直连",
-    "tag": "direct",
-    "count": 33
-  },
-  {
-    "remark": "游戏平台/下载直连",
-    "tag": "direct",
-    "count": 26
-  },
-  {
-    "remark": "绕过中国IP",
-    "tag": "direct",
-    "count": 1
-  },
-  {
-    "remark": "绕过中国域名",
+    "remark": "国内IP直连",
     "tag": "direct",
     "count": 1
   }

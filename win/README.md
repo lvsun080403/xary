@@ -64,7 +64,25 @@ spawn two cores fighting over `10809`.
 
 `outboundTag` ∈ `proxy` / `direct` / `block`. Domain prefixes: `domain:` suffix match, `full:`
 exact, `keyword:`, `regexp:`. After any edit, run `生成配置.bat` — the rules are spliced into
-`config.json` and the result is syntax-checked before the core ever sees it.
+`config.json` and the result is syntax-checked before the core ever sees it. The catch-all
+`tcp,udp → proxy` is appended by the script, so do not write it in `rules.json`.
+
+Since 1.4.0 the table judges by origin instead of by suffix:
+
+```json
+{ "domain": ["geosite:cn", "regexp:\\.cn$", "domain:libtv.com"], "outboundTag": "direct" },
+{ "ip": ["geoip:cn"], "outboundTag": "direct" }
+```
+
+Two consequences worth knowing before you edit:
+
+- `geosite:` / `geoip:` are tags into `app\geosite.dat` and `app\geoip.dat`. Delete either file
+  and the core fails at startup with an error that reads like broken JSON. They are not in git;
+  they come with the release archive. Refresh quarterly from
+  [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat).
+- `regexp:\\.cn$` is safe because CNNIC requires real-name registration, so foreign services do
+  not use the TLD. Doing the same with `\\.com$` would switch the proxy off for google.com and
+  chatgpt.com — the mistake this table was rewritten to fix.
 
 ## Auto-route
 

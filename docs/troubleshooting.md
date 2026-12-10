@@ -66,6 +66,27 @@ Diagnosis order that actually resolved it:
 Published so the next person with a "my node is slow" report has a comparison: a healthy
 handshake is 70 ms, and 1.2 s `TTFB` on a 34 Mbps link is a **path** problem, not a config problem.
 
+## `curl` returns `000` and it is not the routing
+
+On Windows, curl is built against schannel, which performs certificate revocation checks. Once the
+request goes through the proxy, the CRL endpoints are usually unreachable and the request dies
+before a byte of HTTP is sent:
+
+```text
+curl: (35) schannel: next InitializeSecurityContext failed:
+CRYPT_E_REVOCATION_OFFLINE (0x80092013)
+```
+
+`000` in `%{http_code}` therefore means *no HTTP happened*, not *the rule table is broken*. Add
+`--ssl-no-revoke` and the same command gives you a real status line:
+
+```powershell
+curl.exe -s --ssl-no-revoke -o NUL -w "%{http_code} %{time_total}s" -x http://127.0.0.1:10809 https://www.gstatic.com/generate_204
+```
+
+This one costs an afternoon if you meet it while rewriting the rules, because every symptom points
+at the routing table and nothing points at TLS.
+
 ## Diagnostics that give a straight answer
 
 ```bash
@@ -97,4 +118,6 @@ points with explicit thresholds: **loss < 2 % and TCP/TLS both complete → heal
 | panel times out with proxy on | `ProxyOverride` is `<local>` only | add the server IP / panel host, or use `.local` names |
 | `REALITY authentication failed` in v2rayN | kernel switched to mihomo or sing-box | settings → core → Xray |
 | double-click starts nothing | console flashes: `config.json` missing | run `生成配置.bat` first |
+| `curl` prints `000`, browser works | schannel revocation check over the proxy | add `--ssl-no-revoke` |
+| bypass list resets itself | v2rayN rewrites `ProxyOverride` on every system-proxy change | run one front end — routing is decided by xray, not by WinINet |
 | mojibake in a `.bat` window | file re-saved as UTF-8 | keep GBK, or use the ASCII-named `build-config.bat` / `connect.bat` aliases |

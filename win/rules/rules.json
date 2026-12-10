@@ -1,75 +1,60 @@
 {
-  "domainStrategy": "IPIfNonMatch",
   "rules": [
     {
       "type": "field",
-      "domain": ["geosite:category-ads-all"],
+      "port": "443",
+      "network": "udp",
       "outboundTag": "block"
     },
     {
       "type": "field",
-      "ip": ["geoip:private"],
-      "outboundTag": "direct"
-    },
-    {
-      "type": "field",
       "domain": [
-        "domain:openai.com", "domain:chatgpt.com", "domain:chat.com", "domain:oaistatic.com",
-        "domain:oaiusercontent.com", "domain:sora.com", "domain:anthropic.com", "domain:claude.ai",
-        "domain:perplexity.ai", "domain:poe.com", "domain:midjourney.com", "domain:huggingface.co",
-        "domain:openrouter.ai", "domain:mistral.ai", "domain:together.ai", "domain:groq.com",
-        "domain:x.ai", "domain:cursor.com", "domain:cursor.sh", "domain:gemini.google.com",
-        "domain:copilot.microsoft.com", "domain:githubcopilot.com"
+        "geosite:category-ads-all"
       ],
-      "outboundTag": "proxy"
+      "outboundTag": "block"
     },
     {
       "type": "field",
-      "domain": [
-        "geosite:google", "geosite:youtube", "geosite:twitter", "geosite:facebook",
-        "geosite:instagram", "geosite:telegram", "geosite:netflix", "geosite:spotify",
-        "geosite:github", "geosite:reddit", "geosite:disney", "geosite:twitch",
-        "geosite:discord", "geosite:whatsapp", "geosite:tiktok", "geosite:paypal",
-        "geosite:cloudflare", "geosite:amazon", "geosite:ebay", "geosite:bing"
-      ],
-      "outboundTag": "proxy"
-    },
-    {
-      "type": "field",
-      "domain": [
-        "domain:bilibili.com", "domain:hdslb.com", "domain:bilivideo.com", "domain:biliapi.net",
-        "domain:iqiyi.com", "domain:qiyipic.com", "domain:iqiyiimg.com", "domain:youku.com",
-        "domain:tudou.com", "domain:qq.com", "domain:gtimg.com", "domain:qpic.cn",
-        "domain:douyin.com", "domain:douyinvod.com", "domain:ixigua.com", "domain:kuaishou.com",
-        "domain:mgtv.com", "domain:sohu.com", "domain:le.com", "domain:pptv.com",
-        "domain:acfun.cn", "domain:huya.com", "domain:douyu.com", "domain:taobao.com",
-        "domain:tmall.com", "domain:jd.com", "domain:pinduoduo.com", "domain:meituan.com",
-        "domain:alipay.com", "domain:weixin.qq.com", "domain:wechat.com", "domain:163.com",
-        "domain:126.net", "domain:zhihu.com", "domain:weibo.com", "domain:csdn.net",
-        "domain:aliyun.com", "domain:alicdn.com", "domain:bdstatic.com", "domain:baidu.com",
-        "domain:steamchina.com", "domain:gitee.com", "domain:cnblogs.com", "domain:51cto.com"
+      "ip": [
+        "geoip:private"
       ],
       "outboundTag": "direct"
     },
     {
       "type": "field",
-      "domain": ["geosite:category-games"],
+      "domain": [
+        "geosite:private"
+      ],
       "outboundTag": "direct"
     },
     {
       "type": "field",
-      "domain": ["geosite:cn"],
+      "domain": [
+        "domain:deepseek.com",
+        "domain:deepseek.ai",
+        "domain:deepseeksvc.com"
+      ],
       "outboundTag": "direct"
     },
     {
       "type": "field",
-      "ip": ["geoip:cn"],
+      "domain": [
+        "geosite:cn",
+        "regexp:\\.cn$",
+        "domain:libtv.com",
+        "domain:liblib.art",
+        "domain:liblib.cloud",
+        "domain:liblib.tv",
+        "domain:liblibai.com"
+      ],
       "outboundTag": "direct"
     },
     {
       "type": "field",
-      "network": "tcp,udp",
-      "outboundTag": "proxy"
+      "ip": [
+        "geoip:cn"
+      ],
+      "outboundTag": "direct"
     }
   ]
 }

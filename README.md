@@ -24,7 +24,7 @@ file you can read, diff, and commit:
 
 - **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel.
 - **Windows** — a portable folder: `xray.exe` + six `.bat` files + three `.ps1` scripts. No installer, no registry, no .NET runtime.
-- **Both** — the same node JSON shape, the same 13-group routing table, the same `socks5 :10809 / http :10810` ports.
+- **Both** — the same node JSON shape, the same origin-based routing table, the same `socks5 :10809 / http :10810` ports.
 
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
 
@@ -36,7 +36,7 @@ No account. No subscription URL. No telemetry. No bundled endpoint — you point
 I run one node for myself across a laptop and a desktop. Every client I tried made the *routing
 table* the least portable part: it was either expressed in a GUI-only format, or regenerated on
 every core upgrade, or impossible to review before it silently sent traffic somewhere. So the
-rules became a first-class artifact (`rules/rules.yaml` for humans, `routing-full.json` for
+rules became a first-class artifact (`rules/rules.yaml` for humans, `policies/v2rayn-routing.json` for
 v2rayN import, `routing-source.json` for the macOS panel) and the program became replaceable.
 
 The second reason is debugging. When a handshake fails on one machine and not another, you need
@@ -162,35 +162,53 @@ hysteria2 shows `UDP`, because a TCP probe against a QUIC endpoint is a lie.
 
 <p align="center"><img src="assets/routing.png" alt="request fan-out: direct, proxy, block" width="100%"></p>
 
-13 groups, ordered, first match wins, fallback `tcp,udp → proxy`:
+Seven rules, ordered, first match wins, fallback `tcp,udp → proxy`:
 
-| # | Group | Outbound | Entries |
+| # | Match | Outbound | Why |
 |---|---|---|---|
-| 1 | Block UDP/443 | `block` | 1 |
-| 2 | Ad domains | `block` | 62 |
-| 3 | Telegram + streaming unlock | `proxy` | 32 |
-| 4 | AI sites (OpenAI, Claude, Gemini, Cursor…) | `proxy` | 24 |
-| 5 | Google | `proxy` | 1 |
-| 6 | LAN IPs / domains | `direct` | 2 |
-| 7 | CN public DNS (IP / domain) | `direct` | 40 |
-| 8 | CN streaming (Bilibili, iQiyi, Youku, Douyin…) | `direct` | 33 |
-| 9 | Game platforms + CDN downloads | `direct` | 26 |
-| 10 | Rest of CN (geoip + geosite) | `direct` | 2 |
+| 1 | `port: 443` + `network: udp` | `block` | QUIC fails silently on lossy paths |
+| 2 | `geosite:category-ads-all` | `block` | tracker domains, one library lookup |
+| 3 | `geoip:private` / `geosite:private` | `direct` | router, NAS, printer — never leave the LAN |
+| 4 | `deepseek.com` / `.ai` / `deepseeksvc.com` | `direct` | the API is faster and happier without a tunnel |
+| 5 | `geosite:cn` + `regexp:\.cn$` + libtv/liblib | `direct` | domestic by origin, not by suffix |
+| 6 | `geoip:cn` | `direct` | for sites the domain library never heard of |
+| 7 | everything else | `proxy` | |
 
-Why UDP/443 is blocked first: QUIC fails *silently* on lossy paths, so a browser that picks
-HTTP/3 looks broken while TCP would have worked. Blocking it forces a clean TCP fallback.
+### Suffix is not origin
 
-Three files, one meaning — for now:
+Until 1.3.0 "domestic" meant a hand-written list: 117 domains plus `regexp:\.cn$`. That has a
+hole with a memorable shape. `libtv.com` resolves to Alibaba Cloud Beijing (AS37963) — a domestic
+site, a `.com` address, in nobody's list. A 428 MB installer took the Los Angeles detour at
+12.8 KB/s. Same request after the switch: **0.65 s**, direct.
+
+The two halves are not symmetric, which is why `\.cn$` survives as a rule:
+
+- `.cn` is administered by CNNIC and requires real-name registration, so foreign services
+  essentially never use it — matching the whole TLD is safe.
+- `.com` is global. `google.com`, `chatgpt.com`, `openai.com` are all `.com`. Matching by suffix
+  there does not misroute a few sites, it switches the proxy off.
+
+So the criterion became origin: `geosite:cn` for names, `geoip:cn` for addresses, with
+`domainStrategy: IPIfNonMatch` paying for one DNS resolution only when no domain rule matched.
+
+### The data files are part of the config
+
+`geosite.dat` (11.2 MB) and `geoip.dat` (16.0 MB) are the libraries those two tags read. They are
+not in git and not optional: copy a `client-*.json` to a fresh machine without them and the core
+refuses to start, with an error that reads exactly like a JSON syntax mistake. Refresh them
+quarterly from [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat).
+
+Four files, one meaning — for now:
 
 | File | Read by | Role |
 |---|---|---|
-| [`win/rules/rules.yaml`](win/rules/rules.yaml) | humans | annotated source of truth |
-| [`win/rules/rules.json`](win/rules/rules.json) | `make-config.ps1` | machine form spliced into `config.json` |
-| [`win/rules/routing-full.json`](win/rules/routing-full.json) | v2rayN import | full 13-item `RoutingItem` set |
-| [`mac/runtime/routing-source.json`](mac/runtime/routing-source.json) | `make-config.py` | same idea, macOS side |
+| [`win/rules/rules.yaml`](win/rules/rules.yaml) | humans | annotated source of truth, with the failure story above |
+| [`win/rules/rules.json`](win/rules/rules.json) | `make-config.ps1` | machine form spliced into `config.json`; the catch-all is appended by the script |
+| [`win/policies/v2rayn-routing.json`](win/policies/v2rayn-routing.json) | v2rayN import | the same table as a complete `routing` object |
+| [`mac/runtime/routing-source.json`](mac/runtime/routing-source.json) | `make-config.py` | same idea on the macOS side, plus the panel's ads / CN toggles |
 
-Unifying these four into one generator is [roadmap item 1](#roadmap) — it is the honest weak
-point of the current layout and it is written down instead of hidden.
+Unifying these into one generator is [roadmap item 1](#roadmap) — it is the honest weak point of
+the current layout and it is written down instead of hidden.
 
 ## Architecture
 
@@ -254,7 +272,7 @@ xary/
 │  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
 │  ├─ presets/       client-tcp.json · client-cf.json — candidates the switcher rotates through
 │  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
-│  └─ rules/         rules.yaml · rules.json · routing-full.json
+│  └─ rules/         rules.yaml · rules.json   (policies/ for the v2rayN form)
 ├─ docs/
 │  ├─ architecture.md
 │  ├─ routing.md
@@ -287,7 +305,8 @@ that produced zero hits.
 
 - [x] One node schema across both OSes; generated `config.json`
 - [x] Panel API + menu-bar shell with clean shutdown
-- [x] 13-group routing table separated from the core
+- [x] routing table separated from the core
+- [x] origin-based criteria (`geosite:cn` + `geoip:cn`) instead of a hand-written list
 - [x] Auto-route with debounce, cooldown and an audit log (panel + `auto-switch.ps1`)
 - [x] Per-node handshake latency in the panel, UDP-aware
 - [x] `switch-proxy.ps1`: bypass the server IP and the panel host by default

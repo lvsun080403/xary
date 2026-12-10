@@ -1,135 +1,65 @@
 {
   "rules": [
     {
+      "type": "field",
+      "port": "443",
+      "network": "udp",
+      "outboundTag": "block"
+    },
+    {
+      "type": "field",
+      "domain": [
+        "geosite:category-ads-all"
+      ],
+      "outboundTag": "block"
+    },
+    {
+      "type": "field",
+      "ip": [
+        "geoip:private"
+      ],
+      "outboundTag": "direct"
+    },
+    {
+      "type": "field",
+      "domain": [
+        "geosite:private"
+      ],
+      "outboundTag": "direct"
+    },
+    {
+      "type": "field",
       "domain": [
         "domain:deepseek.com",
+        "domain:deepseek.ai",
         "domain:deepseeksvc.com"
       ],
-      "outboundTag": "direct",
-      "type": "field"
+      "outboundTag": "direct"
     },
     {
+      "type": "field",
       "domain": [
-        "regexp:\\\\.cn$",
-        "domain:douyin.com",
-        "domain:iesdouyin.com",
-        "domain:douyinpic.com",
-        "domain:douyinvod.com",
-        "domain:douyincdn.com",
-        "domain:amemv.com",
-        "domain:snssdk.com",
-        "domain:bytedance.com",
-        "domain:byteimg.com",
-        "domain:bytecdn.cn",
-        "domain:bytecdntp.com",
-        "domain:pstatp.com",
-        "domain:zijieapi.com",
-        "domain:ibytedapm.com",
-        "domain:volccdn.com",
-        "domain:ixigua.com",
-        "domain:toutiao.com",
-        "domain:bilibili.com",
-        "domain:bilivideo.com",
-        "domain:bilivideo.cn",
-        "domain:hdslb.com",
-        "domain:b23.tv",
-        "domain:biliapi.net",
-        "domain:biligame.com",
-        "domain:acfun.cn",
-        "domain:aixifan.com",
-        "domain:iqiyi.com",
-        "domain:qiyi.com",
-        "domain:71.am",
-        "domain:iqiyipic.com",
-        "domain:qy.net",
-        "domain:qq.com",
-        "domain:gtimg.com",
-        "domain:qpic.cn",
-        "domain:qlogo.cn",
-        "domain:tencent.com",
-        "domain:qqmusic.com",
-        "domain:myapp.com",
-        "domain:weixin.com",
-        "domain:youku.com",
-        "domain:ykimg.com",
-        "domain:alipay.com",
-        "domain:alipayobjects.com",
-        "domain:taobao.com",
-        "domain:tmall.com",
-        "domain:alicdn.com",
-        "domain:taobaocdn.com",
-        "domain:aliyuncs.com",
-        "domain:alibaba.com",
-        "domain:mgtv.com",
-        "domain:hitv.com",
-        "domain:cctv.com",
-        "domain:cntv.cn",
-        "domain:miguvideo.com",
-        "domain:wasu.cn",
-        "domain:163.com",
-        "domain:126.net",
-        "domain:127.net",
-        "domain:163yun.com",
-        "domain:netease.com",
-        "domain:music.163.com",
-        "domain:xhscdn.com",
-        "domain:xiaohongshu.com",
-        "domain:xhslink.com",
-        "domain:weibo.com",
-        "domain:weibo.cn",
-        "domain:sinaimg.cn",
-        "domain:sina.com.cn",
-        "domain:weibocdn.com",
-        "domain:zhihu.com",
-        "domain:zhimg.com",
-        "domain:douban.com",
-        "domain:doubanio.com",
-        "domain:kuaishou.com",
-        "domain:gifshow.com",
-        "domain:kwimgs.com",
-        "domain:kwaicdn.com",
-        "domain:huya.com",
-        "domain:douyu.com",
-        "domain:douyucdn.cn",
-        "domain:douyucdn2.cn",
-        "domain:ximalaya.com",
-        "domain:xmcdn.com",
-        "domain:qingting.fm",
-        "domain:baidu.com",
-        "domain:bdstatic.com",
-        "domain:bdimg.com",
-        "domain:bcebos.com",
-        "domain:amap.com",
-        "domain:autonavi.com",
-        "domain:jd.com",
-        "domain:360buyimg.com",
-        "domain:pinduoduo.com",
-        "domain:yangkeduo.com",
-        "domain:pddpic.com",
-        "domain:meituan.com",
-        "domain:dianping.com",
-        "domain:dianping.net",
-        "domain:csdn.net",
-        "domain:juejin.cn",
-        "domain:gitee.com",
-        "domain:oschina.net",
-        "domain:51cto.com",
-        "domain:dingtalk.com",
-        "domain:feishu.cn",
-        "domain:larkoffice.com",
-        "domain:wps.cn",
-        "domain:wps.com",
-        "domain:12306.cn",
-        "domain:gov.cn",
-        "domain:edu.cn"
+        "geosite:cn",
+        "regexp:\\.cn$",
+        "domain:libtv.com",
+        "domain:liblib.art",
+        "domain:liblib.cloud",
+        "domain:liblib.tv",
+        "domain:liblibai.com"
       ],
-      "outboundTag": "direct",
-      "type": "field"
+      "outboundTag": "direct"
     },
     {
+      "type": "field",
+      "ip": [
+        "geoip:cn"
+      ],
+      "outboundTag": "direct"
+    },
+    {
+      "type": "field",
       "network": "tcp,udp",
-      "outboundTag": "proxy",
-      "type": "field"
+      "outboundTag": "proxy"
     }
   ],
   "domainStrategy": "IPIfNonMatch"

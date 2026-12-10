@@ -37,7 +37,7 @@ Generated `routing` for the three modes:
 ```
 
 `IPIfNonMatch` rather than `IPOnDemand`: a domain rule that misses still gets one DNS resolution,
-so the `geoip:cn` group can decide, and only then does traffic fall through to the proxy. It costs
+so the `geoip:cn` rule can decide, and only then does traffic fall through to the proxy. It costs
 one lookup per unmatched domain and saves a round trip through Los Angeles for every domestic site
 that resolves to a CN IP.
 
@@ -46,15 +46,12 @@ that resolves to a CN IP.
 | # | Rule (`Remarks`) | Tag | Entries |
 |---|---|---|---|
 | 1 | 阻断udp443 | `block` | 1 (`udp:443`) |
-| 2 | 拦截广告域名 | `block` | 62 |
-| 3 | Telegram+流媒体解锁强制代理 | `proxy` | 32 |
-| 4 | AI站点强制代理 | `proxy` | 24 |
-| 5 | 代理Google | `proxy` | 1 |
-| 6 | 绕过局域网IP / 域名 | `direct` | 2 |
-| 7 | 绕过中国公共DNS IP / 域名 | `direct` | 35 + 5 |
-| 8 | 国内流媒体直连 | `direct` | 33 |
-| 9 | 游戏平台/下载直连 | `direct` | 26 |
-| 10 | 绕过中国IP / 域名 | `direct` | 2 (`geoip:cn`, `geosite:cn`) |
+| 2 | 拦截广告域名 | `block` | 1 (`geosite:category-ads-all`) |
+| 3 | 局域网IP直连 / 局域网域名直连 | `direct` | 2 (`geoip:private`, `geosite:private`) |
+| 4 | DeepSeek 直连 | `direct` | 3 |
+| 5 | 国内域名直连 | `direct` | 7 (`geosite:cn`, `regexp:\.cn$`, 5 libtv/liblib) |
+| 6 | 国内IP直连 | `direct` | 1 (`geoip:cn`) |
+| 7 | *(appended)* | `proxy` | `tcp,udp` |
 
 Rule 1 exists because QUIC over a lossy path fails *quietly*. The browser picks HTTP/3, the
 handshake stalls, the page never paints, and the user concludes the proxy is broken. Blocking
@@ -62,14 +59,28 @@ handshake stalls, the page never paints, and the user concludes the proxy is bro
 `hysteria2` nodes (UDP-only) need this rule adjusted if you route through them from the same
 config — documented, not hidden.
 
-Rules 2, 3 and 4 are explicit lists rather than `geosite:` references because they are the ones
-that change weekly: a new AI product, a service that starts blocking datacenter IPs, a streaming
-site that stops accepting the proxy's region. Keeping them as literal domains means a fix is a
-one-line diff, not a `geosite.dat` rebuild.
+Rules 3–6 exist because "domestic" is a property of *origin*, not of the URL suffix. The case that
+forced the rewrite: `libtv.com` resolves to Alibaba Cloud Beijing (AS37963), a pure domestic site
+behind a `.com` address that was in no hand-written list, so a 428 MB download went to Los Angeles
+at 12.8 KB/s. `geosite:cn` plus `geoip:cn` caught it in one rule change: 0.65 s, direct.
 
-Rule 10 comes last on purpose. `geoip:cn` is the blunt instrument; putting it after the explicit
-CN streaming and game CDN lists means those get the direct path even if a CDN edge resolves
-outside China.
+Why `regexp:\.cn$` stays and `regexp:\.com$` would be sabotage:
+
+- `.cn` is administered by CNNIC with real-name registration; foreign services effectively never
+  use it, so matching the TLD is safe.
+- `.com` is global — `google.com`, `chatgpt.com`, `openai.com`. Matching there would not misroute
+  a few sites, it would switch the proxy off.
+
+The libtv / liblib entries stay literal even though `geosite:cn` should already contain them:
+when a site matters to your own workflow, do not wait for a quarterly `.dat` refresh.
+
+## The data files are load-bearing
+
+`geosite.dat` and `geoip.dat` are what `geosite:` and `geoip:` read. Copy a `client-*.json` to a
+fresh machine without them and the core refuses to start — the error looks like a JSON syntax
+problem, which is why this is the most expensive trap in the repository. They ship in the release
+archives, not in git, and refresh from
+[Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) quarterly.
 
 ## Two switches, one mechanism
 
@@ -83,21 +94,15 @@ if not settings["cn_direct"] and ("中国" in remark or "国内" in remark): ski
 So the Chinese labels in `Remarks` are load-bearing API. Rename a rule to `Block ads` and the
 toggle silently stops working. `make-config.py` writes `rules-active.json` after filtering, and the
 panel renders *that* — so the UI always shows what the core is actually running, including the
-counts (62 ad domains, 24 AI sites), which is the cheapest possible sanity check after an edit.
+counts, which is the cheapest possible sanity check after an edit.
 
-## Known mess, stated plainly
+## Four files, one table — still
 
-Four files describe the same table:
+- `win/rules/rules.yaml` — annotated, for humans; the reason each rule exists is in the comments
+- `win/rules/rules.json` — spliced into `config.json` by `make-config.ps1` (catch-all appended there)
+- `win/policies/v2rayn-routing.json` — the same table as a complete `routing` object, for v2rayN
+- `mac/runtime/routing-source.json` — same idea, consumed by `make-config.py`, plus the GUI toggles
 
-- `win/rules/rules.yaml` — annotated, for humans
-- `win/rules/rules.json` — spliced into `config.json` by `make-config.ps1`
-- `win/rules/routing-full.json` — 13 items, for v2rayN import
-- `mac/runtime/routing-source.json` — same idea, consumed by `make-config.py`
-
-`rules.json` is missing `geosite:private` and the `udp:443` block that the other two carry. There
-is no generator tying them together, so they can drift, and they already have.
-
-The fix is a single `rules.yaml` that emits all three outputs, with a CI check that the generated
-files match. That is [roadmap item 1](../README.md#roadmap) and it is the first thing that should
-land after this release — not because it is a nice idea, but because four sources of truth for a
-security-relevant table is a defect.
+Since 1.4.0 the four agree on content; what is still missing is a generator that guarantees it. A
+CI job comparing them is [roadmap item 1](../README.md#roadmap) and remains the honest weak point:
+four sources of truth for a security-relevant table is a defect, even when they currently match.

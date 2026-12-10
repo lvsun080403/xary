@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.4.0 — 2026-12-10
+
+The routing table stopped guessing from the URL suffix. "Domestic" is now decided by origin:
+a domain library for names, an IP library for addresses. Seven rules replace thirteen groups,
+and the two data files behind them are documented as part of the config rather than an
+assumption.
+
+The case that forced it: `libtv.com` resolves to Alibaba Cloud Beijing (AS37963) — a domestic
+site with a `.com` address, in no hand-written list, matching no suffix. A 428 MB installer took
+the Los Angeles detour at 12.8 KB/s. After the switch the same request is **0.65 s**, direct.
+
+### Changed
+
+- `win/rules/rules.json` / `.yaml` — 13 groups → 7 rules: `udp:443` block, ad block, LAN,
+  DeepSeek, `geosite:cn` + `regexp:\.cn$` + libtv/liblib, `geoip:cn`, catch-all proxy. The
+  per-platform forced-proxy lists (Telegram, Netflix, AI sites, Google) are gone because the
+  default is proxy now — those rules were only ever compensating for the lists they lived in.
+- `mac/runtime/routing-source.json` — same table in v2rayN form, `rules-active.json` and
+  `config.json` regenerated. The panel's rule card now reads 7, not 13.
+- `win/presets/client-tcp.json` / `client-cf.json` and `win/policies/*.json` — routing replaced;
+  both presets still pass `xray run -test` against the shipped 26.11.9 core.
+- `win/rules/routing-full.json` — removed. It was the fourth copy of the same table; the v2rayN
+  form lives in `win/policies/v2rayn-routing.json`.
+- README (both languages), `win/README.md`, `docs/routing.md` — the routing section now leads
+  with why suffix ≠ origin, the libtv numbers, and the rule "`.cn` is safe to match, `.com` is
+  sabotage".
+
+### Fixed
+
+- `geoip.dat` / `geosite.dat` refreshed (16.0 MB / 11.2 MB, Loyalsoldier). The old pair predated
+  several `geosite:cn` entries; more importantly, the repository now says out loud that copying
+  a config without them is a startup failure that looks like broken JSON.
+- `docs/troubleshooting.md` — `curl` returning `000` on Windows is schannel's revocation check
+  (`CRYPT_E_REVOCATION_OFFLINE`), not the routing table; `--ssl-no-revoke` is the fix. And the
+  `<local>`-only `ProxyOverride` row gained its cause: v2rayN rewrites that key.
+
+### Verified
+
+- `xray run -test` against `26.11.9` with the new presets: `Configuration OK` (both TCP/REALITY
+  and CF/WS), and with the new `.dat` pair so `geosite:cn` / `geoip:cn` actually resolve.
+- `make-config.ps1` on a clean tree: 9 `routing.rules` out (api + 7 + catch-all).
+- `make-config.py` on the macOS runtime: 9 entries, `rules-active.json` reports 7 groups.
+
+
 ## 1.3.0 — 2026-12-09
 
 The scripts are the interface, and that is the problem for anyone who has never edited a

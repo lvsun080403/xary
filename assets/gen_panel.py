@@ -1,4 +1,4 @@
-"""合成一张面板示意图（不来自真实截图，全部占位内容），供 README / docs 使用。"""
+﻿"""合成一张面板示意图（不来自真实截图，全部占位内容），供 README / docs 使用。"""
 import io
 
 from PIL import Image, ImageDraw, ImageFont
@@ -149,18 +149,18 @@ for name, sub in switches:
     sy += 34
 
 # ── 分流规则
-card(600, 430, 556, 190)
-text((616, 442), "分流规则 · 13", f_h, DIM)
-rules = [("阻断 udp:443", "0", (224, 122, 95)), ("拦截广告域名", "62", (224, 122, 95)),
-         ("Telegram+流媒体解锁强制代理", "32", (96, 190, 235)), ("AI 站点强制代理", "24", (96, 190, 235)),
-         ("代理 Google", "1", (96, 190, 235))]
+card(600, 430, 556, 214)
+text((616, 442), "分流规则 · 7", f_h, DIM)
+rules = [("阻断 udp:443", "0", (224, 122, 95)), ("拦截广告域名", "1", (224, 122, 95)),
+         ("局域网 IP / 域名直连", "2", (96, 190, 235)), ("DeepSeek 直连", "3", (96, 190, 235)),
+         ("国内域名直连 geosite:cn", "7", (96, 190, 235)), ("国内 IP 直连 geoip:cn", "1", (96, 190, 235))]
 ry = 470
 for name, n, col in rules:
     d.ellipse([618 * S, (ry + 4) * S, 623 * S, (ry + 9) * S], fill=col)
     text((630, ry), name, f_small, TXT)
     text((1120, ry), n, f_mono_s, FAINT, anchor="ra")
     ry += 24
-text((616, 596), "routing-source.json · 面板开关可即时禁用其中分类", f_mono_s, FAINT)
+text((616, 620), "geosite / geoip 判据 · 面板开关可即时禁用其中分类", f_mono_s, FAINT)
 
 # ── 运行日志
 card(24, 686, 1132, 96, fill=(14, 18, 25))
@@ -177,3 +177,4 @@ out = im.resize((1280, int(H * 1280 / W)), Image.LANCZOS)
 with io.open(OUT, "wb") as fh:
     out.save(fh, "PNG", optimize=True)
 print("wrote", OUT, out.size)
+

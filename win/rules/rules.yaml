@@ -2,140 +2,79 @@
 # Xary 分流规则（YAML 可读版）
 # 这是规则文档，给人看的；Xray 内核实际读的是同目录的 rules.json
 # 两者内容一一对应，改规则时改 rules.yaml，再把改动同步到 rules.json
+#
+# 1.3.0 之前这里是 13 条手写名单：国内域名一条条列，靠后缀和人工枚举。
+# 1.4.0 换成判据：域名库（geosite）+ IP 库（geoip），由数据文件判断归属地。
 # ============================================================
 
+# 为什么不能按后缀判：
+#   `.cn` 由 CNNIC 管理、注册需实名，境外站几乎不会用 → `regexp:\.cn$` 全直连是安全的
+#   `.com` 是全球后缀，google.com / chatgpt.com / openai.com 都是 .com
+#   → 按后缀直连，代理当场失效。后缀 ≠ 归属地。
+#
+# 反面案例（1.4.0 的起因）：
+#   libtv.com 解析到阿里云北京（AS37963），是纯国内站，但既不在手写名单、也不匹配 .cn，
+#   于是 428 MB 的安装包全程绕道洛杉矶，速度 12.8 KB/s。改判据后同一条链路 0.65s。
+
 strategy:
-  domain: IPIfNonMatch        # 域名没命中时，解析成 IP 再判一次（geoip:cn）
+  domain: IPIfNonMatch        # 域名规则不中时，解析成 IP 再判一次（geoip:cn 兜底）
   order: first-match-wins     # 自上而下，命中即停
 
 # ------------------------------------------------------------
-# 1. 拦截：广告与跟踪
+# 0. 数据文件（不在安装包里，必须跟规则一起走）
+#    geosite.dat ≈ 11.2 MB   域名归属库，geosite:cn 命中已知国内域名
+#    geoip.dat   ≈ 16.0 MB   IP 归属库，geoip:cn 兜住域名库未收录的站
+#    缺了这两个文件，xray 会因为找不到 geosite:cn / geoip:cn 直接启动失败，
+#    报错长得跟"配置写错了"一模一样。数据源：Loyalsoldier/v2ray-rules-dat
+# ------------------------------------------------------------
+
+# ------------------------------------------------------------
+# 1. 拦截：QUIC 与广告
+#    udp:443 直接断，避免 QUIC 在丢包链路上卡握手；广告域名按 geosite 分类拦
 # ------------------------------------------------------------
 block:
+  - port 443 / udp
   - geosite:category-ads-all
 
 # ------------------------------------------------------------
 # 2. 直连：局域网 / 私有地址
+#    不加这两条，路由器后台、NAS、打印机都会被送去洛杉矶
 # ------------------------------------------------------------
 direct_private:
   - geoip:private
+  - geosite:private
 
 # ------------------------------------------------------------
-# 3. 代理：AI 与开发工具（放在最前，避免被后面的国内规则误伤）
+# 3. 直连：DeepSeek（API 不需要代理，走代理反而更慢）
 # ------------------------------------------------------------
-proxy_ai:
-  - domain:openai.com
-  - domain:chatgpt.com
-  - domain:chat.com
-  - domain:oaistatic.com
-  - domain:oaiusercontent.com
-  - domain:sora.com
-  - domain:anthropic.com
-  - domain:claude.ai
-  - domain:perplexity.ai
-  - domain:poe.com
-  - domain:midjourney.com
-  - domain:huggingface.co
-  - domain:openrouter.ai
-  - domain:mistral.ai
-  - domain:together.ai
-  - domain:groq.com
-  - domain:x.ai
-  - domain:cursor.com
-  - domain:cursor.sh
-  - domain:gemini.google.com
-  - domain:copilot.microsoft.com
-  - domain:githubcopilot.com
+direct_deepseek:
+  - domain:deepseek.com
+  - domain:deepseek.ai
+  - domain:deepseeksvc.com
 
 # ------------------------------------------------------------
-# 4. 代理：常见外网平台
+# 4. 直连：国内域名
+#    geosite:cn 由数据文件判定归属地；\.cn$ 作为兜底（CNNIC 管理的后缀不会给境外站）
+#    libtv / liblib 系列手动补进去，原因见文件头的反面案例
 # ------------------------------------------------------------
-proxy_global:
-  - geosite:google
-  - geosite:youtube
-  - geosite:twitter
-  - geosite:facebook
-  - geosite:instagram
-  - geosite:telegram
-  - geosite:netflix
-  - geosite:spotify
-  - geosite:github
-  - geosite:reddit
-  - geosite:disney
-  - geosite:twitch
-  - geosite:discord
-  - geosite:whatsapp
-  - geosite:tiktok
-  - geosite:paypal
-  - geosite:cloudflare
-  - geosite:amazon
-  - geosite:ebay
-  - geosite:bing
-
-# ------------------------------------------------------------
-# 5. 直连：国内视频 / 电商 / 社交（显式列表，防 geosite 库滞后）
-# ------------------------------------------------------------
-direct_cn_explicit:
-  - domain:bilibili.com
-  - domain:hdslb.com
-  - domain:bilivideo.com
-  - domain:biliapi.net
-  - domain:iqiyi.com
-  - domain:qiyipic.com
-  - domain:iqiyiimg.com
-  - domain:youku.com
-  - domain:tudou.com
-  - domain:qq.com
-  - domain:gtimg.com
-  - domain:qpic.cn
-  - domain:douyin.com
-  - domain:douyinvod.com
-  - domain:ixigua.com
-  - domain:kuaishou.com
-  - domain:mgtv.com
-  - domain:sohu.com
-  - domain:le.com
-  - domain:pptv.com
-  - domain:acfun.cn
-  - domain:huya.com
-  - domain:douyu.com
-  - domain:taobao.com
-  - domain:tmall.com
-  - domain:jd.com
-  - domain:pinduoduo.com
-  - domain:meituan.com
-  - domain:alipay.com
-  - domain:weixin.qq.com
-  - domain:wechat.com
-  - domain:163.com
-  - domain:126.net
-  - domain:zhihu.com
-  - domain:weibo.com
-  - domain:csdn.net
-  - domain:aliyun.com
-  - domain:alicdn.com
-  - domain:bdstatic.com
-  - domain:baidu.com
-  - domain:steamchina.com
-  - domain:gitee.com
-  - domain:cnblogs.com
-  - domain:51cto.com
-
-# ------------------------------------------------------------
-# 6. 直连：游戏（避免国服游戏走代理抬高延迟）
-#    注意：系统代理模式下游戏本就不走代理，只有 TUN 模式才需要这条
-# ------------------------------------------------------------
-direct_games:
-  - geosite:category-games
-
-# ------------------------------------------------------------
-# 7. 直连：国内站点兜底（域名库 + IP 库双重判定）
-# ------------------------------------------------------------
-direct_cn:
+direct_cn_domain:
   - geosite:cn
+  - regexp:\.cn$
+  - domain:libtv.com
+  - domain:liblib.art
+  - domain:liblib.cloud
+  - domain:liblib.tv
+  - domain:liblibai.com
+
+# ------------------------------------------------------------
+# 5. 直连：国内 IP
+#    域名库没收录、但解析到国内机房的站，到这里被兜住（IPIfNonMatch 才会走到这步）
+# ------------------------------------------------------------
+direct_cn_ip:
   - geoip:cn
 
 # ------------------------------------------------------------
-# 8. 兜底：其余全部走代理
+# 6. 兜底：其余全部走代理
+#    make-config.ps1 自动追加，rules.json 里不用写
 # ------------------------------------------------------------
 final: proxy
