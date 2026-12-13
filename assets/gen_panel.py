@@ -140,7 +140,7 @@ text((808, 190), "1.81 MB", f(CJK_B, 11), TXT)
 card(600, 230, 556, 186)
 text((616, 242), "快捷开关", f_h, DIM)
 switches = [("广告拦截", "geosite:category-ads-all → block"), ("国内直连", "CN 域名 / IP 不走代理"),
-            ("开机自启", "登录时启动 · launchd"), ("自动选路", "15s/轮 · 复探不过才切 · 跳过 hy2 候选")]
+            ("开机自启", "登录时启动 · launchd"), ("自动选路", "15s/轮 · 三目标投票 · 连续 3 轮才切")]
 sy = 268
 for name, sub in switches:
     text((616, sy), name, f_b, TXT)
@@ -150,10 +150,10 @@ for name, sub in switches:
 
 # ── 分流规则
 card(600, 430, 556, 214)
-text((616, 442), "分流规则 · 7", f_h, DIM)
-rules = [("阻断 udp:443", "0", (224, 122, 95)), ("拦截广告域名", "1", (224, 122, 95)),
-         ("局域网 IP / 域名直连", "2", (96, 190, 235)), ("DeepSeek 直连", "3", (96, 190, 235)),
-         ("国内域名直连 geosite:cn", "7", (96, 190, 235)), ("国内 IP 直连 geoip:cn", "1", (96, 190, 235))]
+text((616, 442), "分流规则 · 13", f_h, DIM)
+rules = [("阻断 udp:443", "0", (224, 122, 95)), ("拦截广告域名", "62", (224, 122, 95)),
+         ("Telegram + 流媒体解锁", "32", (96, 190, 235)), ("AI 站点强制代理", "24", (96, 190, 235)),
+         ("国内流媒体直连", "35", (96, 190, 235)), ("游戏平台 / 下载直连", "26", (96, 190, 235))]
 ry = 470
 for name, n, col in rules:
     d.ellipse([618 * S, (ry + 4) * S, 623 * S, (ry + 9) * S], fill=col)
@@ -177,4 +177,6 @@ out = im.resize((1280, int(H * 1280 / W)), Image.LANCZOS)
 with io.open(OUT, "wb") as fh:
     out.save(fh, "PNG", optimize=True)
 print("wrote", OUT, out.size)
+
+
 
