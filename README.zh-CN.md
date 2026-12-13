@@ -110,6 +110,9 @@ Xary\
 双击 `1-连接.bat`。`3-关闭节点.bat` 用 `taskkill /f /im xray.exe`，所以**只用一个前端**：
 `v2rayN` 和 `1-连接.bat` 都会写 `HKCU\...\Internet Settings`，同时开会互相覆盖，表现为「连上了但网页打不开」。
 
+机器换了地址——VPS 迁移、重装系统、拿到新的 `/29`？[docs/rotate-ip.md](docs/rotate-ip.md)
+是按顺序排好的清单：先 DNS，再服务器证书，最后客户端，以及旧 IP 还藏在哪五个文件里。
+
 想要窗口而不是 `.bat`？[docs/v2rayn.md](docs/v2rayn.md) 写了完整图形界面路线：用哪个 v2rayN 版本、
 为什么只有它的 Xray 内核能跑 REALITY、以及把 `win/policies/v2rayn-routing.json` 导进去让 GUI
 执行同一套分流策略。

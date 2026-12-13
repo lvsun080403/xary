@@ -247,9 +247,16 @@ def save_settings(st):
 
 # ─────────────────────────── 自动选路 ───────────────────────────
 PLOG = os.path.join(PANEL, "panel.log")
+_VERIFY_FAIL = {}
 _AUTO = {"fail": 0, "pin_fail": 0, "last_switch": 0.0, "log": [], "last": None}
 AUTO_INTERVAL = 15          # 探测间隔（秒）
-AUTO_FAIL_TT = 2.8          # 超过这个秒数视为不健康
+AUTO_FAIL_TT = 4.5          # 单目标「算慢」的阈值（仅作参考，不再单点定罪）
+AUTO_FAIL_N = 3             # 连续 3 轮（约 45s）都不健康才切换
+PROBE_TARGETS = [
+    ("https://www.gstatic.com/generate_204", "204"),
+    ("https://cp.cloudflare.com/generate_204", "204"),
+    ("https://api.openai.com/v1/models", "401"),
+]
 
 
 def alog(msg):
@@ -262,14 +269,73 @@ def alog(msg):
         pass
 
 
+def is_ws(n):
+    """是否为 WebSocket 传输（本网络里只有 WS 能穿透）"""
+    return (n.get("transport") or n.get("network") or "") == "ws"
+
+
 def _rank(n):
     """候选优先级：数字越小越优先（按实测稳定性排）"""
     port = int(n.get("port") or 0)
     if n.get("type") == "hysteria2":
         return 90 + (0 if port == 8443 else 1)
     if n.get("transport") == "ws" or n.get("network") == "ws":
-        return 40
-    return {2053: 10, 443: 20, 22: 30}.get(port, 50)
+        return 10          # 本机所在网络 WS 可通，优先
+    return {2053: 20, 443: 30, 22: 40}.get(port, 50)
+
+
+BADF = os.path.join(PANEL, "bad.json")
+try:
+    _BAD = json.load(open(BADF))
+except Exception:
+    _BAD = {}
+
+
+def node_key(n):
+    return "%s:%s" % (n.get("address"), int(n.get("port") or 0))
+
+
+def is_bad(n):
+    until = _BAD.get(node_key(n))
+    return bool(until and until > time.time())
+
+
+def mark_bad(n, minutes=10, why=""):
+    _BAD[node_key(n)] = time.time() + minutes * 60
+    try:
+        json.dump(_BAD, open(BADF, "w"), indent=2)
+    except Exception:
+        pass
+    alog("拉黑 %s %d 分钟%s" % (n.get("name"), minutes, ("（%s）" % why) if why else ""))
+
+
+def probe_targets(timeout=6):
+    """多目标探测：返回 (成功数, 最好秒数, 明文)，避免单点误判"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(item):
+        url, want = item
+        rc, out = sh(["/usr/bin/curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total}",
+                      "-m", str(timeout), "-x", "http://127.0.0.1:10810", url], timeout + 3)
+        parts = out.split()
+        if rc != 0 or len(parts) < 2 or parts[0] != want:
+            return None
+        try:
+            return float(parts[1])
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(PROBE_TARGETS)) as ex:
+        res = list(ex.map(one, PROBE_TARGETS))
+    good = [r for r in res if r is not None]
+    detail = " ".join("%s=%s" % (PROBE_TARGETS[i][0].split("/")[2],
+                                 "-" if r is None else "%.2fs" % r) for i, r in enumerate(res))
+    return len(good), (min(good) if good else None), detail
+
+
+def healthy_enough(ok_n, best):
+    """至少 2 个目标通，或唯一通的那个足够快，才算健康"""
+    return ok_n >= 2 or (ok_n == 1 and best is not None and best <= 2.5)
 
 
 def probe_proxy(timeout=6):
@@ -300,6 +366,7 @@ def clear_pin():
 
 
 def auto_route_tick():
+    """健康判定：多目标投票；切换：先验证再保留，失败立即回滚"""
     st = load_settings()
     if not st.get("auto_route", True):
         return
@@ -309,83 +376,120 @@ def auto_route_tick():
         cur = json.load(open(os.path.join(BASE, "node.json")))
     except Exception:
         return
-    tt0 = None
+
+    ok_n, best, detail = probe_targets()
+    _AUTO["last"] = best if ok_n else None
+    healthy = healthy_enough(ok_n, best)
+
+    # 1) 手动锁定：仍然保命，但连续 3 轮不健康才解锁
     if cur.get("pinned"):
-        # 手动锁定也要保命：连续 3 次探测失败（约 45s）自动解锁并切走
-        tt0 = probe_proxy()
-        _AUTO["last"] = tt0
-        if tt0 is not None and tt0 <= AUTO_FAIL_TT:
+        if healthy:
             _AUTO["pin_fail"] = 0
             return
         _AUTO["pin_fail"] = _AUTO.get("pin_fail", 0) + 1
-        alog("锁定节点 %s 不健康（%s，第 %d 次）" % (
-            cur.get("name"), "超时" if tt0 is None else "%.2fs" % tt0, _AUTO["pin_fail"]))
-        if _AUTO["pin_fail"] < 3:
+        alog("锁定节点 %s 探测不健康（%s，%d/%d）" % (cur.get("name"), detail, _AUTO["pin_fail"], AUTO_FAIL_N))
+        if _AUTO["pin_fail"] < AUTO_FAIL_N:
             return
         _AUTO["pin_fail"] = 0
         cur["pinned"] = False
         json.dump(cur, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
-        alog("锁定节点连续失败，解除锁定交给自动选路")
-    else:
-        tt0 = None
-    tt = tt0 if tt0 is not None else probe_proxy()
-    _AUTO["last"] = tt
-    if tt is not None and tt <= AUTO_FAIL_TT:
+        alog("锁定节点连续 %d 轮不健康，解除锁定" % AUTO_FAIL_N)
+
+    if healthy:
         if _AUTO["fail"]:
-            alog("恢复：%s 可用 %.2fs" % (cur.get("name"), tt))
+            alog("恢复：%s 健康（%s）" % (cur.get("name"), detail))
         _AUTO["fail"] = 0
         return
-    _AUTO["fail"] += 1
-    alog("不健康 %s（%s，连续 %d 次）" % (cur.get("name"),
-         ("超时" if tt is None else "%.2fs" % tt), _AUTO["fail"]))
-    if _AUTO["fail"] == 1:
-        time.sleep(5)                     # 快速二次确认，避免单次抖动误切
-        tt2 = probe_proxy()
-        _AUTO["last"] = tt2
-        if tt2 is not None and tt2 <= AUTO_FAIL_TT:
-            _AUTO["fail"] = 0
-            alog("二次探测恢复 %.2fs，不切换" % tt2)
-            return
-        _AUTO["fail"] = 2
-        alog("二次探测仍不健康（%s）" % ("超时" if tt2 is None else "%.2fs" % tt2))
+
+    # 2) 不健康：连续计数，够了才动
+    _AUTO["fail"] = min(_AUTO["fail"] + 1, AUTO_FAIL_N)
+    alog("不健康 %s（%s，连续 %d/%d）" % (cur.get("name"), detail, _AUTO["fail"], AUTO_FAIL_N))
+    if _AUTO["fail"] < AUTO_FAIL_N:
+        return
     if time.time() - _AUTO["last_switch"] < 120:
         return
+
+    prev = dict(cur)
+    prev_key = (prev.get("address"), int(prev.get("port") or 0))
     ns = load_nodes()
-    cur_key = (cur.get("address"), int(cur.get("port") or 0))
-    skipped = 0
-    cands = []
+    cands, skipped = [], 0
     for n in ns:
-        if (n.get("address"), int(n.get("port") or 0)) == cur_key:
+        if (n.get("address"), int(n.get("port") or 0)) == prev_key:
             continue
-        if n.get("type") == "hysteria2" and load_settings().get("skip_hysteria", True):
-            skipped += 1          # UDP 被限的线路不再参与切换，避免白白耗掉几分钟
+        if n.get("type") == "hysteria2" and st.get("skip_hysteria", True):
+            skipped += 1
+            continue
+        if is_bad(n):
+            skipped += 1
             continue
         cands.append(n)
     if skipped:
-        alog("跳过 %d 个 hysteria2 候选（settings.skip_hysteria）" % skipped)
-    cands.sort(key=_rank)
-    alog("开始故障切换，候选 %d 个" % len(cands))
-    for n in cands:
+        alog("过滤掉 %d 个候选（hysteria2 / 10 分钟内拉黑过）" % skipped)
+    if not cands:
+        if _BAD:
+            # 全被拉黑说明是环境级故障（或上一轮误判），清空重来，别把自己锁死
+            alog("候选被拉黑清空，重置黑名单后重试")
+            _BAD.clear()
+            try:
+                os.remove(BADF)
+            except Exception:
+                pass
+            for n in ns:
+                if (n.get("address"), int(n.get("port") or 0)) == prev_key:
+                    continue
+                if n.get("type") == "hysteria2" and st.get("skip_hysteria", True):
+                    continue
+                cands.append(n)
+        if not cands:
+            alog("没有可验证的候选，保持 %s 不动" % prev.get("name"))
+            _AUTO["fail"] = AUTO_FAIL_N
+            _AUTO["last_switch"] = time.time()
+            return
+
+    cands.sort(key=lambda n: (_rank(n), node_key(n)))
+    alog("开始切换，按优先级尝试 %d 个候选" % len(cands))
+
+    def switch_to(n):
         with _lock:
             set_active(n)
             stop_core()
             time.sleep(0.4)
-            ok, msg = start_core()
+            return start_core()
+
+    def verify(rounds=2):
+        """连续两轮多目标投票都过，才算这个节点真的能用"""
+        for i in range(rounds):
+            time.sleep(1.6)
+            ok, b, d = probe_targets()
+            if not healthy_enough(ok, b):
+                return False, "%d/%d 目标通（%s）" % (ok, len(PROBE_TARGETS), d)
+        return True, d
+
+    for n in cands:
+        ok, msg = switch_to(n)
         if not ok:
-            alog("  %s 起核失败" % n.get("name"))
+            alog("  %s 起核失败：%s" % (n.get("name"), msg))
             continue
-        time.sleep(2.0)
-        t2 = probe_proxy()
-        if t2 is not None and t2 <= AUTO_FAIL_TT:
-            alog("切换到 %s（%s:%s）%.2fs" % (n.get("name"), n.get("address"), n.get("port"), t2))
+        good, why = verify()
+        if good:
             cur2 = json.load(open(os.path.join(BASE, "node.json")))
             cur2["auto_selected"] = True
             json.dump(cur2, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
+            alog("切换到 %s（%s）验证通过 %s" % (n.get("name"), node_key(n), why))
             _AUTO["fail"] = 0
             _AUTO["last_switch"] = time.time()
             return
-        alog("  %s 探测失败" % n.get("name"))
-    alog("所有候选均失败，保持原节点")
+        cnt = _VERIFY_FAIL.get(node_key(n), 0) + 1
+        _VERIFY_FAIL[node_key(n)] = cnt
+        alog("  %s 验证失败（第 %d 次）：%s" % (n.get("name"), cnt, why))
+        if cnt >= 2:                      # 一次失败可能只是切核抖动，连续两次才拉黑
+            mark_bad(n, 10, "连续两次验证失败")
+            _VERIFY_FAIL[node_key(n)] = 0
+
+    # 3) 全部失败：真的回到原节点，而不是留在最后一个试过的节点上
+    ok, msg = switch_to(prev)
+    alog("候选全部不可用，已回滚到 %s（%s）" % (prev.get("name"), "OK" if ok else msg))
+    _AUTO["fail"] = 0
     _AUTO["last_switch"] = time.time()
 
 
@@ -489,8 +593,12 @@ def parse_hy2(url):
             "socksPort": 10809, "httpPort": 10810}
 
 
-def set_active(node):
+def set_active(node, pin=False):
     cur = dict(node)
+    cur.pop("pinned", None)          # 自动切换不继承锁定状态，只有显式 pin 才写
+    cur.pop("auto_selected", None)
+    if pin:
+        cur["pinned"] = True
     cur["socksPort"] = int(cur.get("socksPort", 10809))
     cur["httpPort"] = int(cur.get("httpPort", 10810))
     json.dump(cur, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
@@ -576,7 +684,25 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(html)
             return
         if p.path == "/api/status":
-            return self._send(200, status())
+            try:
+                return self._send(200, status())
+            except Exception as e:          # 重启内核瞬间可能读不到状态，别让前端拿到空body
+                alog("status 异常: %s" % e)
+                try:
+                    cur = current_node()
+                except Exception:
+                    cur = {}
+                return self._send(200, {"core": {"running": bool(core_pid()), "pid": core_pid()},
+                                        "proxy": {"service": path_service(), "enabled": False, "port": "10810"},
+                                        "node": {"label": cur.get("name", "—"), "address": cur.get("address", ""),
+                                                 "port": cur.get("port", 0), "type": cur.get("type", "vless"),
+                                                 "transport": cur.get("transport", "tcp"), "name": cur.get("name")},
+                                        "mode": "rule", "settings": load_settings(), "autostart": autostart_state(),
+                                        "auto": {"enabled": True, "pinned": bool(cur.get("pinned")), "fail": _AUTO["fail"],
+                                                 "log": _AUTO["log"][-6:], "last_tt": _AUTO["last"]},
+                                        "rules": [], "home": BASE, "traffic": {"up": 0, "down": 0},
+                                        "exit": None, "nodes": load_nodes(), "port": {"socks": 10809, "http": 10810},
+                                        "latencies": {}, "degraded": True})
         if p.path == "/api/log":
             n = int(dict(urllib.parse.parse_qsl(p.query)).get("n", 60))
             try:
@@ -614,9 +740,7 @@ class H(BaseHTTPRequestHandler):
             with _lock:
                 st = proxy_set(want)
             try:
-                cfg = load_settings()
-                cfg["system_proxy"] = want
-                save_settings(cfg)
+                cfg = load_settings(); cfg["system_proxy"] = want; save_settings(cfg)
             except Exception:
                 pass
             return self._send(200, {"ok": True, "proxy": st})
@@ -643,7 +767,7 @@ class H(BaseHTTPRequestHandler):
             if not (0 <= idx < len(ns)):
                 return self._send(400, {"ok": False, "msg": "bad index"})
             sel = dict(ns[idx]); sel["pinned"] = True
-            set_active(sel)
+            set_active(sel, pin=True)
             with _lock:
                 stop_core(); time.sleep(0.4); ok, msg = start_core()
             return self._send(200, {"ok": ok, "msg": msg, "active": idx})
@@ -655,6 +779,10 @@ class H(BaseHTTPRequestHandler):
                 if st["auto_route"]:
                     clear_pin()            # 重新交给自动选路
                 alog("自动选路 -> %s" % ("开" if st["auto_route"] else "关"))
+            for k in ("skip_hysteria",):
+                if k in body:
+                    st[k] = bool(body[k])
+                    alog("%s -> %s" % (k, st[k]))
             for k in ("ads", "cn_direct"):
                 if k in body:
                     st[k] = bool(body[k]); changed = True
@@ -679,7 +807,6 @@ class H(BaseHTTPRequestHandler):
                 ns.pop(idx); save_nodes(ns)
             return self._send(200, {"ok": True})
         return self._send(404, {"error": "not found"})
-
 
 
 def restore_proxy():

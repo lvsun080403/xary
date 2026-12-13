@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.4.3 — 2026-12-13
+
+### Panel — auto-route rebuilt around a vote, not a stopwatch
+
+`1.4.0` decided with one `curl` to `generate_204` and a 2.8 s deadline. One slow DNS answer was
+enough to switch away from a node that was fine, and once it had switched there was no way back
+except a human reading the log.
+
+- **Three probes per round, majority rules.** `probe_targets()` asks `gstatic/generate_204`,
+  `cp.cloudflare.com/generate_204` and `api.openai.com/v1/models` (401 counts as a pass — the point is
+  that TLS completed) in parallel. Two answers, or one answer under 2.5 s, is healthy.
+- **Three rounds before acting.** `AUTO_FAIL_N = 3` at a 15 s interval means a switch costs ~45 s of
+  evidence. The old "probe, sleep 5, probe again" path is gone.
+- **Verify before keeping.** Every candidate is started and then probed twice, ~3 s apart. A candidate
+  that fails twice lands in `bad.json` for 10 minutes, so a dead node is not re-tried every round. If
+  the entire candidate list is blacklisted, the list is cleared instead of leaving the machine pinned
+  to a corpse.
+- **Roll back to the node you left.** If every candidate fails, the panel returns to the original node
+  rather than staying on the last one it tried — the previous loop could abandon a working node for a
+  worse one.
+- **`set_active(node, pin=False)`** clears `pinned` / `auto_selected` on automatic switches; only an
+  explicit selection writes the pin.
+- **`/api/status` cannot return an empty body.** Reading state during a core restart used to raise and
+  the panel drew an empty frame; it now degrades to a minimal payload with `degraded: true`.
+- **`skip_hysteria` is settable from the API**, not only by editing `settings.json`.
+
+### Routing
+
+- **Rule table doubled.** 13 groups instead of 7: explicit ad domains on top of
+  `geosite:category-ads-all` (62), Telegram and streaming unlocks (32), AI endpoints (24), domestic
+  streaming (35), game platforms and downloads (26), and 35 public Chinese DNS addresses routed direct
+  so resolver traffic never enters the tunnel.
+- **`make-config.py` forces IPv4 for the WS outbound** (`_v4()` plus `sockopt.domainStrategy =
+  "UseIPv4"`). Cloudflare publishes A and AAAA; on a machine whose IPv6 exit is half-broken the AAAA
+  dial fails with EOF and the node looks dead while the A record is fine.
+
+### Tooling and docs
+
+- `mac/source/bench_gpt.py` — per-node ChatGPT path timing (TLS p50/p90, TTFB, jitter, HTTP codes).
+- [`docs/rotate-ip.md`](docs/rotate-ip.md) — the checklist for a VPS that changed address: DNS first,
+  certificate second, clients third, plus the five places a hard-coded IP hides.
+
 ## 1.4.2 — 2026-12-10
 
 ### Windows launcher

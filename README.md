@@ -110,6 +110,10 @@ Double-click `生成配置.bat` → fill `node.json` → double-click it again �
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
 
+The machine changed address — VPS migration, reinstall, a new `/29`? [docs/rotate-ip.md](docs/rotate-ip.md)
+is the ordered checklist: DNS, then the server certificate, then the clients, and the five files that
+still carry the old IP.
+
 Prefer a window to a `.bat` file? [docs/v2rayn.md](docs/v2rayn.md) covers the GUI path end to end:
 which v2rayN version, why only its Xray core can speak REALITY, and how to import
 `win/policies/v2rayn-routing.json` so the GUI enforces the same routing policy as the scripts.
@@ -283,6 +287,7 @@ xary/
 │  ├─ architecture.md
 │  ├─ routing.md
 │  ├─ troubleshooting.md
+│  ├─ rotate-ip.md
 │  ├─ desensitization.md
 │  └─ session-log.zh-CN.md
 └─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py

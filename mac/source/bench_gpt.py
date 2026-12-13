@@ -42,8 +42,12 @@ def status():
     return api("/api/status")
 
 
-def one(url, timeout=25):
+ONE_TIMEOUT = 25
+
+
+def one(url, timeout=None):
     """返回 (http_code, tls, ttfb, total)；失败时 tls/ttfb/total 为 None"""
+    timeout = ONE_TIMEOUT if timeout is None else timeout
     fmt = "%{http_code} %{time_appconnect} %{time_starttransfer} %{time_total}"
     rc = subprocess.run(
         ["/usr/bin/curl", "-s", "-o", "/dev/null", "-m", str(timeout),
@@ -103,11 +107,36 @@ def bench_node(label, samples):
     return rows
 
 
+def pause_auto():
+    """--all 会不停切节点，先关自动选路，避免探针互打架把好节点拉黑"""
+    try:
+        st = api("/api/status")
+        prev = (st.get("settings") or {}).get("auto_route", True)
+        api("/api/settings", {"auto_route": False})
+        return prev
+    except Exception:
+        return None
+
+
+def restore_auto(prev, node_index=None):
+    try:
+        if node_index is not None:
+            api("/api/node", {"index": node_index})
+            time.sleep(3)
+        if prev:
+            api("/api/settings", {"auto_route": True})
+    except Exception:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-n", "--samples", type=int, default=12)
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("-t", "--timeout", type=float, default=25)
     a = ap.parse_args()
+    global ONE_TIMEOUT
+    ONE_TIMEOUT = a.timeout
 
     st = status()
     if "node" not in st:
@@ -122,11 +151,21 @@ def main():
         return 0
 
     nodes = st.get("nodes", [])
-    for i, n in enumerate(nodes):
-        r = api("/api/node", {"index": i})
-        time.sleep(4)
-        bench_node(f"[{i}] {n['name']} ({n['address']}:{n['port']})", a.samples)
-    print("\n注意：--all 会把当前节点改成最后一个被测节点。")
+    orig_idx = next((i for i, n in enumerate(nodes)
+                     if n.get("address") == cur.get("address") and n.get("port") == cur.get("port")), None)
+    auto_prev = pause_auto()          # 全程关自动选路，避免探针互打架把好节点拉黑
+    print("已暂停自动选路，测完恢复原节点。")
+    try:
+        for i, n in enumerate(nodes):
+            if n.get("type") == "hysteria2":
+                print(f"[{i}] {n['name']}: 跳过（UDP，本地网络不通）")
+                continue
+            api("/api/node", {"index": i})
+            time.sleep(4)
+            bench_node(f"[{i}] {n['name']} ({n['address']}:{n['port']})", a.samples)
+    finally:
+        restore_auto(auto_prev, orig_idx)
+        print("已恢复原节点与自动选路。")
     return 0
 
 

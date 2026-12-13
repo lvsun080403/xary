@@ -89,6 +89,16 @@ else:
                "rules": [{"type": "field", "inboundTag": ["api"], "outboundTag": "api"}] + rules +
                         [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]}
 
+def _v4(host):
+    """CF 边缘同时有 A/AAAA；本机 IPv6 出口半通，AAAA 拨号会 EOF/超时，这里强制走 A 记录"""
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        return infos[0][4][0] if infos else host
+    except Exception:
+        return host
+
+
 def _proxy_outbound(n):
     """按节点类型生成主 outbound：vless+reality 或 hysteria2"""
     if n.get("type") == "hysteria2":
@@ -107,9 +117,10 @@ def _proxy_outbound(n):
     if n.get("transport") == "ws" or n.get("network") == "ws":
         # VLESS + WebSocket + TLS（Cloudflare 边缘终止 TLS，回源走 tunnel）
         return {"tag": "proxy", "protocol": "vless",
-                "settings": {"vnext": [{"address": n["address"], "port": int(n["port"]),
+                "settings": {"vnext": [{"address": _v4(n["address"]), "port": int(n["port"]),
                                         "users": [{"id": n["uuid"], "encryption": "none",
                                                    "flow": ""}]}]},
+                "sockopt": {"domainStrategy": "UseIPv4"},
                 "streamSettings": {"network": "ws", "security": "tls",
                                    "tlsSettings": {"serverName": n.get("serverName") or n["address"],
                                                    "fingerprint": n.get("fingerprint", "chrome"),
