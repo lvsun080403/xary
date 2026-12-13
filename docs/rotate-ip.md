@@ -1,4 +1,4 @@
-# Rotating the node IP
+﻿# Rotating the node IP
 
 A VPS gets a new IPv4 (provider migration, reinstall, abuse report) and every client that pins the
 old address stops working. This is the checklist that survives the panic, written after doing it
@@ -73,7 +73,7 @@ The WS node connects to a hostname, so only the A record is stale.
 2. The tunnel's CNAME points at `<id>.cfargotunnel.com`; leave it alone.
 
 ```powershell
-nslookup sub.example.com 8.8.8.8   # 104.x / 172.67.x means traffic still enters via Cloudflare
+nslookup sub.example.com            # a Cloudflare edge address means traffic still enters via the cloud
 ```
 
 ## 3. Windows client
