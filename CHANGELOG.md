@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.6 — 2026-12-14
+
+### Windows — watchdog hardening: one instance, bypass list kept
+
+Two small holes in `win/scripts/auto-switch.ps1` let a working install quietly go bad.
+
+- **Two `-Watch` watchdogs could run at the same time.** The startup folder is easy to
+  double-fill — copy the shortcut and both copies point at the same script, each with its
+  own timer, each free to start nodes and switch by its own reckoning. `-Watch` now takes
+  a named mutex (`Local\XaryAutoSwitchWatch`); the second instance logs
+  `已有守护实例在运行，本实例退出` and exits.
+- **`Enable-SysProxy` left `ProxyOverride` alone.** Whatever list was already there stayed,
+  so if another client had rewritten it (v2rayN does this on every start), the local
+  bypass entries were gone and the next start silently proxied sites that should connect
+  directly. `Enable-SysProxy` now writes a standard local bypass list
+  (`localhost;127.*;10.*;172.16.*;192.168.*;<local>`) before notifying WinINET. A
+  deployment that needs more entries (its own management panel, for instance) edits the
+  list after the watchdog starts or uses `start-proxy.ps1`.
 ## 1.4.5 — 2026-12-14
 
 ### Windows — auto-switch could do nothing at all, and silently

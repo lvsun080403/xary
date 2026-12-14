@@ -152,6 +152,7 @@ function Enable-SysProxy([int]$httpPort) {
     $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
     Set-ItemProperty $k -Name ProxyEnable -Value 1 -Type DWord
     Set-ItemProperty $k -Name ProxyServer -Value "127.0.0.1:$httpPort"
+    Set-ItemProperty $k -Name ProxyOverride -Value 'localhost;127.*;10.*;172.16.*;192.168.*;<local>'
     if (-not ('WinInet.Helper' -as [type])) {
       Add-Type -Namespace WinInet -Name Helper -MemberDefinition '[DllImport("wininet.dll")] public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);'
     }
@@ -281,6 +282,9 @@ if ($Force) {
   return
 }
 if ($Watch) {
+  $created = $false
+  $mutex = New-Object System.Threading.Mutex($false, 'Local\XaryAutoSwitchWatch', [ref]$created)
+  if (-not $created) { Log "已有守护实例在运行，本实例退出"; return }
   Log ("守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval, $FailTT)
   while ($true) { try { Tick } catch { Log ("异常: " + $_.Exception.Message) }; Start-Sleep -Seconds $Interval }
 }
