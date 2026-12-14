@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.4 — 2026-12-14
+
+### Docs — the day the address stopped working
+
+An address can stay up for weeks and then lose inbound traffic from one ISP while every other
+network still pulls full speed. That looks exactly like a broken config, so the first hour is
+usually wasted reinstalling things that were never wrong.
+
+- **`docs/ip-filtered.md`** — how to separate server health from path filtering in five minutes
+  (console, load, listeners, outbound), the four numbers that characterise the fault (ICMP loss,
+  TCP handshake success per port, TLS completion rate, throughput), how to read WinMTR without
+  being fooled by mid-path ICMP deprioritisation, and the control test on a second network that
+  ends the argument.
+- **A ticket template that asks for the right thing** — new primary IPv4, explicit question about
+  data preservation if a re-provision is required, and the numbers support actually checks against
+  their looking glass.
+- **Where the evidence goes** — the WinMTR screenshot carries the real address and the backbone
+  hops; it belongs in the ticket, not in a repository. The text version with placeholders is the
+  part that gets published, and `docs/rotate-ip.md` picks up from the moment the new address lands.
+- Cross-linked from `README`, `README.zh-CN` and `docs/troubleshooting.md`.
+
 ## 1.4.3 — 2026-12-13
 
 ### Panel — auto-route rebuilt around a vote, not a stopwatch

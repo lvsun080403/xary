@@ -111,6 +111,8 @@ Xary\
 `v2rayN` 和 `1-连接.bat` 都会写 `HKCU\...\Internet Settings`，同时开会互相覆盖，表现为「连上了但网页打不开」。
 
 机器换了地址——VPS 迁移、重装系统、拿到新的 `/29`？[docs/rotate-ip.md](docs/rotate-ip.md)
+
+地址还在、但某个运营商的入站全断？[docs/ip-filtered.md](docs/ip-filtered.md) 有取证方法和能换来新 IP 的工单。
 是按顺序排好的清单：先 DNS，再服务器证书，最后客户端，以及旧 IP 还藏在哪五个文件里。
 
 想要窗口而不是 `.bat`？[docs/v2rayn.md](docs/v2rayn.md) 写了完整图形界面路线：用哪个 v2rayN 版本、

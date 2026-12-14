@@ -139,3 +139,7 @@ Exit code `2` means the port never opened; the script has already turned the pro
 printed both the log path and the command to test the config. Run that command first — a bad
 `config.json` is the usual reason the core refuses to start.
 
+## Inbound dies but the server is healthy
+
+One ISP, one address, every other network fine: that is an address-level filter,
+not a config problem. Measurement recipe and ticket template: [ip-filtered.md](ip-filtered.md).

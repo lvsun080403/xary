@@ -111,6 +111,9 @@ Double-click `生成配置.bat` → fill `node.json` → double-click it again �
 > running both produces the classic "connected but pages don't load".
 
 The machine changed address — VPS migration, reinstall, a new `/29`? [docs/rotate-ip.md](docs/rotate-ip.md)
+
+The address still answers but inbound traffic dies from one ISP? [docs/ip-filtered.md](docs/ip-filtered.md)
+has the measurement recipe and the ticket that gets the IP replaced.
 is the ordered checklist: DNS, then the server certificate, then the clients, and the five files that
 still carry the old IP.
 
@@ -288,6 +291,7 @@ xary/
 │  ├─ routing.md
 │  ├─ troubleshooting.md
 │  ├─ rotate-ip.md
+│  ├─ ip-filtered.md
 │  ├─ desensitization.md
 │  └─ session-log.zh-CN.md
 └─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
