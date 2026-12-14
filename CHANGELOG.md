@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.5 — 2026-12-14
+
+### Windows — auto-switch could do nothing at all, and silently
+
+The watchdog on Windows (`win/scripts/auto-switch.ps1`) had one bad minute of state
+handling that disabled the whole feature, and a node start that never told Windows
+about the proxy it had just brought up.
+
+- **`Read-State` returned `$null` on an empty or truncated `auto-state.json`.** The next line,
+  `$st.lastTT = $tt`, then threw `The property 'lastTT' cannot be found on this object` on every
+  tick. The `-Watch` loop caught it, logged it, and slept — so the log filled with the same
+  exception every 60 s while no node was ever probed or switched. State is now built from a
+  default object and each field is copied only if it exists; a corrupt file yields `fail=0`.
+- **`Save-State` was not atomic.** A process kill mid-write leaves a 0-byte file, which is
+  exactly the input that broke `Read-State`. It now writes `auto-state.json.tmp` and moves it
+  into place.
+- **`Start-Node` now enables the system proxy** (`ProxyEnable=1`, `ProxyServer=127.0.0.1:<http port>`)
+  and notifies WinINET, so a node brought up by the watchdog or `-Force` is actually used by
+  browsers. Previously only `start-proxy.ps1` touched the registry; if the proxy had been
+  switched off, a running core sat there serving nobody.
+- **Health probes pass `--ssl-no-revoke`.** On machines where Schannel's revocation check cannot
+  reach the CA (`CRYPT_E_REVOCATION_OFFLINE`), `curl` exited 35 and every healthy node looked dead.
+
 ## 1.4.4 — 2026-12-14
 
 ### Docs — the day the address stopped working

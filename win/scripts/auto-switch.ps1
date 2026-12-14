@@ -100,7 +100,7 @@ function Test-TcpMs($addr, $port, $try = 3) {
 
 function Test-Health($httpPort) {
   foreach ($u in @($ProbeUrl, $ProbeUrl2)) {
-    $out = & curl.exe -s -o NUL -w "%{http_code} %{time_total}" -m ([string]([Math]::Max($FailTT, 2) + 4)) -x "http://127.0.0.1:$httpPort" $u 2>$null
+    $out = & curl.exe -s --ssl-no-revoke -o NUL -w "%{http_code} %{time_total}" -m ([string]([Math]::Max($FailTT, 2) + 4)) -x "http://127.0.0.1:$httpPort" $u 2>$null
     if ($LASTEXITCODE -eq 0 -and $out) {
       $p = "$out".Trim().Split(" ")
       if ($p.Count -ge 2 -and ($p[0] -eq "204" -or $p[0] -eq "200")) { return [double]$p[1] }
@@ -142,16 +142,46 @@ function Start-Node($node) {
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 400
     $c = New-Object Net.Sockets.TcpClient
-    try { $c.Connect("127.0.0.1", $conf.http); $c.Close(); return $true } catch {}
+    try { $c.Connect("127.0.0.1", $conf.http); $c.Close(); Enable-SysProxy $conf.http; return $true } catch {}
   }
   return $false
 }
 
-function Read-State {
-  if (Test-Path $StateF) { try { return Get-Content $StateF -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }
-  [pscustomobject]@{ fail = 0; lastSwitch = 0; lastTT = $null }
+function Enable-SysProxy([int]$httpPort) {
+  try {
+    $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    Set-ItemProperty $k -Name ProxyEnable -Value 1 -Type DWord
+    Set-ItemProperty $k -Name ProxyServer -Value "127.0.0.1:$httpPort"
+    if (-not ('WinInet.Helper' -as [type])) {
+      Add-Type -Namespace WinInet -Name Helper -MemberDefinition '[DllImport("wininet.dll")] public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);'
+    }
+    [void][WinInet.Helper]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0)
+    [void][WinInet.Helper]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0)
+  } catch { Log ("系统代理设置失败: " + $_.Exception.Message) }
 }
-function Save-State($s) { $s | ConvertTo-Json | Set-Content $StateF -Encoding UTF8 }
+
+function Read-State {
+  $d = [pscustomobject]@{ fail = 0; lastSwitch = [double]0; lastTT = $null }
+  if (Test-Path $StateF) {
+    try {
+      $raw = Get-Content $StateF -Raw -Encoding UTF8
+      if ($raw -and $raw.Trim()) {
+        $x = $raw | ConvertFrom-Json
+        if ($x.PSObject.Properties['fail']) { $d.fail = [int]$x.fail }
+        if ($x.PSObject.Properties['lastSwitch']) { $d.lastSwitch = [double]$x.lastSwitch }
+        if ($x.PSObject.Properties['lastTT']) { $d.lastTT = $x.lastTT }
+      }
+    } catch {}
+  }
+  $d
+}
+function Save-State($s) {
+  try {
+    $t = "$StateF.tmp"
+    $s | ConvertTo-Json | Set-Content -Path $t -Encoding UTF8 -Force
+    Move-Item -Path $t -Destination $StateF -Force
+  } catch {}
+}
 
 function Get-Pin {
   if (Test-Path $PinF) { try { return (Get-Content $PinF -Raw -Encoding UTF8 | ConvertFrom-Json).id } catch {} }
@@ -173,7 +203,7 @@ function Show-Status {
     $ms = Test-TcpMs $c.address $c.port
     $eg = "—"
     if ($cur -eq $n.id) {
-      $ip = & curl.exe -s -m 8 -x "http://127.0.0.1:$($c.http)" https://api.ipify.org 2>$null
+      $ip = & curl.exe -s --ssl-no-revoke -m 8 -x "http://127.0.0.1:$($c.http)" https://api.ipify.org 2>$null
       if ($ip) { $eg = "$ip" }
     }
     "{0,-16} {1,-24} {2,8} {3,10}" -f $n.name, "$($c.address):$($c.port)", $(if ($ms) { "$ms ms" } else { "超时" }), $eg
