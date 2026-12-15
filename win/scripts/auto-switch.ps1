@@ -218,7 +218,11 @@ function Tick {
   if ($pin) { Log "已锁定 $pin，跳过自动切换"; return }
 
   $cur = Get-CurrentId $nodes
-  if (-not $cur) { Log "内核不在运行，拉起 rank 最小的节点"; Start-Node ($nodes | Sort-Object rank | Select-Object -First 1) | Out-Null; return }
+  if (-not $cur) {
+    $fb = $nodes | Where-Object { $_.id -eq "cf" } | Select-Object -First 1
+    if (-not $fb) { $fb = $nodes | Sort-Object rank | Select-Object -First 1 }
+    Log "内核不在运行，拉起后备节点 $($fb.name)"; Start-Node $fb | Out-Null; return
+  }
   $conf = Get-NodeConf ($nodes | Where-Object { $_.id -eq $cur } | Select-Object -First 1).config
 
   $tt = Test-Health $conf.http

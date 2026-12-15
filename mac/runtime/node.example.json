@@ -11,5 +11,6 @@
   "httpPort": 10810,
   "type": "vless",
   "name": "LA-CF-WS",
-  "label": "LA-CF-WS"
+  "label": "LA-CF-WS",
+  "pinned": true
 }

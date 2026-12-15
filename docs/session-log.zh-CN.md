@@ -212,3 +212,18 @@ curl -s -X POST http://127.0.0.1:2080/api/node  -d '{"index":5}'
 ---
 
 *归档生成时间：2026-12-08 09:41 (Asia/Shanghai)*
+
+## 2026-12-15 更新：迁到新机 + 正式 Cloudflare 隧道
+
+- 新机：`203.0.113.10`（RackNerd，Debian 12，root 口令已换，SSH key `~/.ssh/xary_vps`）。
+- VPS 上：Xray 26.11.9（`/usr/local/bin/xray`，systemd `xray`），配置 `/usr/local/etc/xray/config.json`：
+  - REALITY `0.0.0.0:443` 与 `0.0.0.0:2053`（x25519 新密钥、shortId `0000000000000000`、dest `www.cloudflare.com:443`、sni `www.cloudflare.com`）；
+  - VLESS+WS `127.0.0.1:8080`，path `/ws`，供 cloudflared 回源。
+- `cloudflared` 2026.12.0 以正式 tunnel token 安装为 systemd 服务，token 存在 `/etc/cloudflared/token`（600 root:root）；Public Hostname `sub.example.com → http://localhost:8080`；协议保持默认 QUIC（4 条 Registered tunnel connection），试过 http2 只有 1/8 成功已回退。
+- Mac `nodes.json`：LA-REALITY(:443)、LA-REALITY-2053(:2053)、LA-CF-WS(sub.example.com:443, WS/TLS)；当前手动锁定在 LA-CF-WS。
+- 手动锁定的节点不再会被自动选路自动解锁（`panel/server.py` 改动）。
+- 说明：新机 REALITY 直连首包十几秒，校园网到 CF 也时好时坏（8/8 到 3/6 波动）；所以保持 pin，等 2053 连续稳定再比较。
+
+## 2026-12-15 补充：新服务器切换记录
+
+迁机与三端改动的完整记录见 [`server-migration-2026-12-15.zh-CN.md`](server-migration-2026-12-15.zh-CN.md)。

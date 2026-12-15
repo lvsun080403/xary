@@ -102,6 +102,26 @@ Xary\
 
 ---
 
+## 自动切换与锁定
+
+`auto-switch.ps1` 每 60 s 经代理探一次 `generate_204`，连续失败（阈值 `-FailTT`，默认 8 s）才切到
+`auto-nodes.json` 里下一个 rank 的候选；`-Watch` 常驻，单实例。
+
+```powershell
+.\scripts\auto-switch.ps1 -Status        # 节点表：TCP 延迟 + 当前出口 IP
+.\scripts\auto-switch.ps1 -Once          # 跑一轮，不健康就切
+.\scripts\auto-switch.ps1 -Watch         # 常驻，60 s 一轮
+.\scripts\auto-switch.ps1 -Force cf      # 立刻切到 cf
+.\scripts\auto-switch.ps1 -Pin cf        # 锁定 cf → 写入 auto-pin.json，自动切换跳过
+.\scripts\auto-switch.ps1 -Unpin         # 解除锁定
+```
+
+- 锁定文件是配置目录下的 `auto-pin.json`（`{"id":"cf","at":"…"}`），仓库自带一份默认锁定 `cf`
+- 内核不在运行时，`-Once` / `-Watch` 会先拉起 `cf`（WS 隧道）而不是 `tcp`；没有 `cf` 条目时才按 rank 取第一个
+- 锁定后 `-Pin` 之外没有自动解锁：自动切换看到 pin 直接跳过
+
+---
+
 ## 图形界面（v2rayN）
 
 双击 `v2rayN\v2rayN.exe`。**免安装 .NET 运行时**，自带 Xray / sing-box / mihomo 三个内核。

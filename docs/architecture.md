@@ -43,7 +43,7 @@ trusting the file.
 | `mode.txt` | user | panel | `rule` / `global` / `direct` |
 | `config.json` | generated | `make-config.py` | never hand-edited; rebuilt on every core call |
 | `xray.pid`, `xray.log`, `panel.log` | runtime | core/panel | log rotates at 5 MB on start |
-| `node.json` → `pinned` | user | panel | manual node pick; watched, auto-cleared after 3 failed probes |
+| `node.json` → `pinned` | user | panel | manual node pick; still probed and logged, never auto-cleared |
 
 `system_proxy` closes the one gap the other entries open: the toggles survived a restart but the
 system proxy did not, so the core came back up with nothing pointed at it. The panel now re-applies
@@ -57,27 +57,36 @@ and re-validates before every start.
 
 A background thread (`_auto_worker`, every `AUTO_INTERVAL = 15 s`) runs `auto_route_tick()`:
 
-1. Skip when `settings.auto_route` is off or the core is not running. A node carrying
-   `pinned` is not skipped — it is *watched*: probed once per round, and after three consecutive
-   failures (`_AUTO["pin_fail"]`) the pin is cleared in `node.json` and control falls through to
-   normal failover. A manual pick should not be able to make the machine unreachable.
-2. `probe_proxy()` — `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204`,
-   returning `time_total` or `None`. Probing *through* the proxy is the whole point: a live
-   process with a dead tunnel must not read as healthy.
-3. `tt <= AUTO_FAIL_TT (2.8 s)` → reset the failure counter, log a recovery line if it had been
-   failing.
-4. Otherwise increment; on the first failure re-probe after 5 s. A single bad sample is a network
-   hiccup, not a reason to drop a working session.
-5. Build the candidate list, dropping hysteria2 when `settings.skip_hysteria` is true (the
-   default) and logging how many were dropped. A hy2 endpoint handshakes over TCP even when its
-   QUIC data path is throttled to zero bytes, so keeping it in the list costs 3–5 minutes of
-   pointless switching before the truth shows up.
-6. Sort candidates by `_rank()` (ws at 40, tcp ports 2053/443/22 at 10/20/30), then for each:
-   `set_active()` + restart the core, `probe_proxy()`
-   again after 2 s, stop at the first candidate that answers. A 120 s cooldown prevents flapping.
+1. Skip when `settings.auto_route` is off or the core is not running. If the active node carries
+   `pinned`, it is still probed every round, and a failure is logged
+   (`锁定节点 … 探测不健康 … 保持锁定不切换`), but the panel **never** clears `pinned` and never
+   switches away on its own — a manual choice is honoured until the user picks another node.
+   (Up to 1.4.x three failed rounds cleared the pin; that was removed after 2026-12-15, when it
+   moved a Mac off its pinned WS node during an ISP stall. See
+   `docs/server-migration-2026-12-15.zh-CN.md`.)
+2. `probe_targets()` — three `curl -x http://127.0.0.1:10810` calls in parallel:
+   `gstatic.com/generate_204` → 204, `cp.cloudflare.com/generate_204` → 204,
+   `api.openai.com/v1/models` → 401. Returns `(ok_count, best_seconds, detail)`. Probing *through*
+   the proxy is the whole point: a live process with a dead tunnel must not read as healthy.
+3. `healthy_enough()`: at least 2 targets answered, or exactly 1 answered in ≤ 2.5 s. Unhealthy
+   rounds increment `_AUTO["fail"]` up to `AUTO_FAIL_N = 3`; a healthy round resets it and logs a
+   recovery line if it had been failing.
+4. At `fail == 3` and 120 s after the last switch, build the candidate list: drop hysteria2 when
+   `settings.skip_hysteria` is true (default), drop nodes blacklisted in `panel/bad.json` for 10
+   minutes (`mark_bad()`), and log how many were dropped. If the bad list would empty the candidate
+   set, it is cleared — a stale blacklist must not lock the machine out. hysteria2 is dropped
+   because its TCP port handshakes even while the QUIC data path is throttled to zero.
+5. Sort candidates by `_rank()`: ws = 10, tcp ports 2053/443/22 = 20/30/40, hysteria2 = 90+. For
+   each candidate: `set_active()` + restart the core, then `verify()` — two rounds 1.6 s apart that
+   must both pass `healthy_enough()`. First candidate that passes is kept
+   (`auto_selected: true`). A candidate failing verification twice (across rounds) is blacklisted
+   for 10 minutes via `mark_bad()`.
+6. If every candidate fails, `switch_to(prev)` restores the previous node and the 120 s cooldown
+   starts; the machine is never left on the last node that happened to be tried.
 
-Log lines carry a reason (`不健康 …`, `二次探测恢复 …`, `已切换到 …`), land in `panel.log`, and the
-last 6 are exposed as `_AUTO["log"]` for the panel footer. `measure_nodes()` reuses the same
+Log lines carry a reason (`不健康 …`, `拉黑 … 10 分钟`, `开始切换，按优先级尝试 N 个候选`,
+`切换到 … 验证通过 …`, `候选全部不可用，已回滚到 …`), land in `panel.log`, and the last 40 are
+exposed as `_AUTO["log"]` for `/api/status`. `measure_nodes()` reuses the same
 `ThreadPoolExecutor(8)` shape for the per-node latency badges, skipping hysteria2 because a TCP
 connect against a QUIC port measures nothing.
 

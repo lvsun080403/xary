@@ -381,19 +381,14 @@ def auto_route_tick():
     _AUTO["last"] = best if ok_n else None
     healthy = healthy_enough(ok_n, best)
 
-    # 1) 手动锁定：仍然保命，但连续 3 轮不健康才解锁
+    # 1) 手动锁定：只记日志，永不自动解除、永不切换（只有用户手动切节点才会改 pin）
     if cur.get("pinned"):
         if healthy:
             _AUTO["pin_fail"] = 0
             return
         _AUTO["pin_fail"] = _AUTO.get("pin_fail", 0) + 1
-        alog("锁定节点 %s 探测不健康（%s，%d/%d）" % (cur.get("name"), detail, _AUTO["pin_fail"], AUTO_FAIL_N))
-        if _AUTO["pin_fail"] < AUTO_FAIL_N:
-            return
-        _AUTO["pin_fail"] = 0
-        cur["pinned"] = False
-        json.dump(cur, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
-        alog("锁定节点连续 %d 轮不健康，解除锁定" % AUTO_FAIL_N)
+        alog("锁定节点 %s 探测不健康（%s，连续 %d 轮，保持锁定不切换）" % (cur.get("name"), detail, _AUTO["pin_fail"]))
+        return
 
     if healthy:
         if _AUTO["fail"]:

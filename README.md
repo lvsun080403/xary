@@ -29,7 +29,7 @@ file you can read, diff, and commit:
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
 
 <p align="center"><img src="assets/panel.png" alt="the macOS panel: connection state, node list with per-node latency, routing toggles, rule counters, live log" width="100%"></p>
-<p align="center"><sub>Panel as of 1.1.0 — per-node handshake latency, auto-route log line, rule hit counters. Rendered from placeholder data.</sub></p>
+<p align="center"><sub>Panel layout as of 1.5.0 — per-node handshake latency, auto-route state, rule hit counters. Rendered from placeholder data.</sub></p>
 
 ## Why it exists
 
@@ -123,49 +123,59 @@ which v2rayN version, why only its Xray core can speak REALITY, and how to impor
 
 ## Auto-route
 
-A tunnel that is up is not a tunnel that works. Both sides therefore probe **through the proxy**
-(`GET /generate_204`) instead of trusting the process list, and switch nodes only when the failure
-survives a second look.
+A tunnel that is up is not a tunnel that works. The macOS panel probes **through the proxy**
+against three independent targets in parallel — `gstatic.com/generate_204`,
+`cp.cloudflare.com/generate_204`, and `api.openai.com/v1/models` (a 401 means the request got
+through) — and calls a node healthy when at least two answer, or when the only one that answers does
+so in ≤ 2.5 s. A candidate is only kept after two more verification rounds pass; if every candidate
+fails, the previous node is restored and each failed candidate is blacklisted for 10 minutes.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Healthy
-    Healthy --> Suspect: probe > 2.8 s or timeout
-    Suspect --> Healthy: re-probe within 5 s is fine
-    Suspect --> Switching: still bad
-    Switching --> Healthy: candidate passes, pin cleared to auto
-    Switching --> Healthy: every candidate fails — keep the old node, retry later
+    Healthy --> Suspect: fewer than 2 targets answer
+    Suspect --> Healthy: next round passes
+    Suspect --> Switching: 3 bad rounds in a row
+    Switching --> Healthy: candidate passes 2 verification rounds
+    Switching --> Healthy: all candidates fail — previous node restored
     Healthy --> Pinned: user picks a node manually
-    Pinned --> Healthy: toggle auto-route on (unpins)
+    Pinned --> Pinned: probed and logged, never auto-cleared
 ```
 
 | | macOS panel | Windows `auto-switch.ps1` |
 |---|---|---|
 | Probe interval | 15 s (`AUTO_INTERVAL`) | 60 s (`-Interval`) |
-| Unhealthy threshold | 2.8 s (`AUTO_FAIL_TT`) | 8 s (`-FailTT`, REALITY handshake is 5–6 s) |
-| Debounce | one re-probe 5 s later | same |
+| Health check | 3 targets in parallel; 2 must answer, or 1 in ≤ 2.5 s | one `generate_204` through the proxy, threshold 8 s (`-FailTT`) |
+| Unhealthy threshold | 3 consecutive rounds (`AUTO_FAIL_N`) | 2 consecutive probes |
 | Switch cooldown | 120 s | 120 s |
-| Candidate order | `_rank()`: tcp:2053 → tcp:443 → tcp:22 → ws → hysteria2 | `rank` field in `auto-nodes.json` |
-| Manual pick | pins the node (`node.json` `pinned: true`) | `-Pin tcp` / `-Unpin` |
-| Pinned watchdog | 3 failed probes ≈45 s → unpin, back to auto | n/a (`-Pin` holds until changed) |
+| Candidate order | `_rank()`: ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `rank` in `auto-nodes.json` |
+| Candidate verification | 2 rounds, 1.6 s apart; two failed verifications blacklist the node for 10 min | re-probe before keeping |
+| Manual pick | sets `pinned: true` in `node.json` | `-Pin cf` / `-Unpin` |
+| Pinned node | still probed and logged; **never auto-unpinned, never switched away** | `-Watch` skips while pinned |
 | Dead-protocol skip | `settings.skip_hysteria`: hy2 dropped from candidates | `rank` in `auto-nodes.json` |
-| Audit trail | last 6 lines in the panel + `panel.log` | `auto.log`, one line per decision |
+| Audit trail | last 40 lines in `/api/status` + `panel.log` | `auto.log`, one line per decision |
 
-A pin is a promise the network does not always keep. The pinned node is therefore still probed
-once per round; three failures in a row and the panel unpins it rather than letting a single dead
-endpoint hold the whole machine hostage. Failover candidates also skip hysteria2 by default
-(`settings.skip_hysteria`): its TCP port accepts a handshake even when the QUIC path is being
-throttled to zero, which is exactly the case where a probe lies and a switch wastes minutes.
+A pin stays a pin. The pinned node is still probed every round and a failure is written to the log
+(`锁定节点 … 探测不健康 … 保持锁定不切换`), but the panel will not clear `pinned` or switch away
+on its own — only choosing another node does that. Up to 1.4.x the pin was cleared after three bad
+rounds; on 2026-12-15 that behaviour moved a Mac off the pinned WS node while a REALITY fallback was
+stalled by the ISP, and the machine lost its exit for several minutes
+([docs/server-migration-2026-12-15.zh-CN.md](docs/server-migration-2026-12-15.zh-CN.md)).
+Failover candidates still skip hysteria2 by default (`settings.skip_hysteria`): its TCP port accepts
+a handshake even when the QUIC path is being throttled to zero, which is exactly the case where a
+probe lies and a switch wastes minutes.
 
 Every decision is written down with a reason, because "it switched by itself" is the least
 debuggable sentence in networking:
 
 ```
-2026-12-08 14:03:15  [auto] 不健康 cf（3.41s，连续 1 次）
-2026-12-08 14:03:20  [auto] 二次探测恢复 1.34s，不切换
-2026-12-08 14:41:02  [auto] 二次探测仍不健康（超时）
-2026-12-08 14:41:04  [auto] 已切换到 reality-tcp，1.22s
+2026-12-15 16:20:41 [auto] 不健康 LA-REALITY（gstatic=4.20s cp.cloudflare.com=4.61s api.openai.com=4.85s，连续 3/3）
+2026-12-15 16:20:41 [auto] 过滤掉 1 个候选（hysteria2 / 10 分钟内拉黑过）
+2026-12-15 16:20:42 [auto] 开始切换，按优先级尝试 2 个候选
+2026-12-15 16:20:46 [auto]   切换到 LA-CF-WS（sub.example.com:443）验证通过 gstatic=1.22s cp.cloudflare.com=1.31s api.openai.com=1.40s
 ```
+
+(Example lines; the `[auto] …` format and wording match `server.py`.)
 
 Per-node handshake latency is measured the same way (TCP connect ×3, best of three, cached 20 s)
 and shown as a badge next to each node — green under 450 ms, amber under 750 ms, red above.

@@ -95,14 +95,20 @@ survives a second look:
 .\scripts\auto-switch.ps1 -Once          # one check, switch if unhealthy
 .\scripts\auto-switch.ps1 -Watch         # resident loop, 60 s tick
 .\scripts\auto-switch.ps1 -Force cf      # switch now, no probe
-.\scripts\auto-switch.ps1 -Pin cf        # pin; auto-route skips while pinned
-.\scripts\auto-switch.ps1 -Unpin
+.\scripts\auto-switch.ps1 -Pin cf        # pin cf in auto-pin.json; auto-route skips while pinned
+.\scripts\auto-switch.ps1 -Unpin         # release the pin
 ```
 
 The probe is `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204` — through the
 proxy, not at the ingress — with an 8 s threshold (`-FailTT`), a re-probe 5 s later, and a 120 s
-cooldown after any switch. Decisions append to `auto.log` with a reason, e.g.
+cooldown after any switch. If the core is not running when a tick starts, the script starts the
+`cf` node (Cloudflare tunnel) rather than the lowest-rank node, and falls back to the lowest `rank`
+only when no node with id `cf` exists. Decisions append to `auto.log` with a reason, e.g.
 `[auto] 不健康 cf（超时，连续 1 次）` → `[auto] 二次探测仍不健康` → `[auto] 已切换到 tcp，1.19s`.
+
+A pin lives in `auto-pin.json` next to the configs (`{"id":"cf","at":"…"}`); the repo ships
+`scripts/auto-pin.json` pinned to `cf` because the stock layout is used from behind a Cloudflare
+tunnel. Remove the file or run `-Unpin` to let auto-switch choose again.
 
 `6-节点状态.bat` prints the same table without touching the running core.
 

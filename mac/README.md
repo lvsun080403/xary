@@ -91,6 +91,7 @@ POST /api/mode            {"mode":"rule"|"global"|"direct"}
 POST /api/node            {"link":"vless://…"} or {"index":1}
 POST /api/settings        {"ads":bool,"cn_direct":bool,"autostart":bool,"auto_route":bool}
                           auto_route:true clears the pinned flag in node.json
+                          (the auto-route thread itself never clears it — see below)
 POST /api/node/delete     {"index":1}
 POST /api/quit            stop core, proxy off, exit panel
 ```
@@ -99,12 +100,21 @@ Every `core` / `mode` / `node` / `settings` call re-runs `make-config.py` first,
 `xray run -test`, then starts the process, then waits up to 9 s for `10809` via `nc -z`.
 `/api/latency` measures a **TCP handshake**, so a REALITY node that handshakes but rejects
 still looks fast — it is a reachability probe, not a health check. That is exactly why auto-route
-does not use it: `auto_route_tick()` sends `GET /generate_204` **through** `127.0.0.1:10810` every
-15 s, needs two consecutive bad samples 5 s apart, and cools down 120 s between switches.
+does not use it: `auto_route_tick()` probes three targets in parallel **through**
+`127.0.0.1:10810` every 15 s (two must answer, or one in ≤ 2.5 s), needs `AUTO_FAIL_N = 3`
+consecutive bad rounds, verifies every candidate for two rounds before keeping it, blacklists a
+twice-failed candidate in `panel/bad.json` for 10 minutes, rolls back to the previous node if all
+candidates fail, and cools down 120 s between switches. The first half of that is the same probe
+one level up: `probe_targets()` returns `(ok_count, best_seconds, detail)` where `detail` looks
+like `gstatic=1.22s cp.cloudflare.com=- api.openai.com=-`.
 
-`node.json` `"pinned": true` no longer freezes automation. The pinned node is probed each round and
-the pin is dropped after three consecutive failures (≈45 s), because a manual choice should not be
-able to leave the machine with no working exit at all. `settings.json` also accepts
+`node.json` `"pinned": true` is a hard stop for the auto-route thread: the pinned node is still
+probed each round and any failure is appended to the log
+(`锁定节点 … 探测不健康 … 保持锁定不切换`), but `pinned` is never cleared and the active node is
+never switched away automatically — only picking another node (or toggling auto-route in the
+panel, which rewrites `settings.json`) changes it. Up to 1.4.x three failed rounds dropped the pin;
+that was removed on 2026-12-15 after it moved a Mac off the pinned WS node during an ISP stall
+(`docs/server-migration-2026-12-15.zh-CN.md`). `settings.json` also accepts
 `"skip_hysteria": true` (default) to keep hysteria2 out of the failover list: such an endpoint can
 complete a TCP handshake while its QUIC path delivers zero bytes, which is the exact shape of a
 probe that lies.

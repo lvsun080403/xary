@@ -25,7 +25,7 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 - 内核二进制、`geoip.dat`、`geosite.dat`、整个 `v2rayN/` 不进 git（`v2rayN.exe` 单文件 101.9 MB），走 Release 附件。
 
 <p align="center"><img src="assets/panel.png" alt="macOS 面板：连接状态、带延迟徽标的节点列表、分流开关、规则命中计数、实时日志" width="100%"></p>
-<p align="center"><sub>1.1.0 的面板：每节点握手延迟、自动选路日志、规则命中计数。图为占位数据合成。</sub></p>
+<p align="center"><sub>1.5.0 面板布局：每节点握手延迟、自动选路状态、规则命中计数。图为占位数据合成。</sub></p>
 
 ## 为什么会有这个项目
 
@@ -141,45 +141,53 @@ Xary\
 
 ## 自动选路
 
-隧道"起着"不等于"能用"。两边都不看进程列表，而是**经代理本身**打一次
-`GET /generate_204`：只有失败扛过第二次复核才换节点。
+隧道"起着"不等于"能用"。macOS 面板**经代理本身**并行探测三个互不依赖的目标——
+`gstatic.com/generate_204`、`cp.cloudflare.com/generate_204`、`api.openai.com/v1/models`
+（返回 401 也算通了）——至少两个通、或唯一通的那个 ≤ 2.5 s，才算健康。候选节点还要再连续通过
+两轮复核才保留；全部候选都失败就回滚到原节点，并把失败的候选拉黑 10 分钟。
 
 ```mermaid
 stateDiagram-v2
     [*] --> 健康
-    健康 --> 可疑: 探测 > 2.8 s 或超时
-    可疑 --> 健康: 5 s 后复探正常
-    可疑 --> 切换: 复探仍不正常
-    切换 --> 健康: 候选可用，解除锁定
-    切换 --> 健康: 全都不行，保持原节点，稍后再试
+    健康 --> 可疑: 不足 2 个目标通
+    可疑 --> 健康: 下一轮恢复
+    可疑 --> 切换: 连续 3 轮不健康
+    切换 --> 健康: 候选通过 2 轮验证
+    切换 --> 健康: 全部候选失败，回滚原节点
     健康 --> 已锁定: 手动点了某个节点
-    已锁定 --> 健康: 重新打开自动选路（自动解锁）
+    已锁定 --> 已锁定: 照常探测、记日志，永不自动解锁
 ```
 
 | | macOS 面板 | Windows `auto-switch.ps1` |
 |---|---|---|
 | 探测间隔 | 15 s（`AUTO_INTERVAL`） | 60 s（`-Interval`） |
-| 不健康阈值 | 2.8 s（`AUTO_FAIL_TT`） | 8 s（`-FailTT`，REALITY 握手本身 5–6 s） |
-| 抖动抑制 | 5 s 后复探一次 | 同 |
+| 健康判定 | 三目标并行，2 个通，或 1 个 ≤ 2.5 s | 经代理打一次 `generate_204`，阈值 8 s（`-FailTT`） |
+| 不健康阈值 | 连续 3 轮（`AUTO_FAIL_N`） | 连续 2 次 |
 | 切换冷却 | 120 s | 120 s |
-| 候选顺序 | `_rank()`：tcp:2053 → tcp:443 → tcp:22 → ws → hysteria2 | `auto-nodes.json` 里的 `rank` |
-| 手动指定 | 写 `node.json` 的 `pinned: true` | `-Pin tcp` / `-Unpin` |
-| 锁定看门狗 | 连续 3 次探测失败（≈45 s）自动解锁 | 无（`-Pin` 需手动解除） |
+| 候选顺序 | `_rank()`：ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `auto-nodes.json` 里的 `rank` |
+| 候选验证 | 两轮、间隔 1.6 s；连续两次验证失败拉黑 10 分钟 | 保留前复探一次 |
+| 手动指定 | 写 `node.json` 的 `pinned: true` | `-Pin cf` / `-Unpin` |
+| 锁定节点 | 照常探测、记日志；**永不自动解锁、永不切换** | `-Watch` 在锁定时跳过 |
 | 死协议跳过 | `settings.skip_hysteria`：候选剔除 hy2 | `auto-nodes.json` 的 `rank` |
-| 审计 | 面板显示最近 6 行 + `panel.log` | `auto.log`，每个决策一行 |
+| 审计 | `/api/status` 最近 40 行 + `panel.log` | `auto.log`，每个决策一行 |
 
-锁定是一种网络不一定会兑现的承诺。被锁的节点每轮仍会探一次，连续三次失败就自动解锁，
-而不是让一个已经死掉的端点拖住整台机器。故障切换默认还会跳过 hysteria2（`settings.skip_hysteria`）：
-它的 TCP 端口在 QUIC 数据面被限成 0 字节时照样能握手，正是"探测会说谎、切换会白等几分钟"的那类情况。
+锁定就是锁定。被锁的节点每轮照常探测，失败会写进日志（`锁定节点 … 探测不健康 … 保持锁定不切换`），
+但面板不会清掉 `pinned`，也不会自己切走——只有手动选另一个节点才会改。1.4.x 在连续三轮不健康后
+会自动解锁；2026-12-15 正是这个行为在 REALITY 备线被运营商卡住时把 Mac 从锁定的 WS 节点上切走，
+导致断网好几分钟（[docs/server-migration-2026-12-15.zh-CN.md](docs/server-migration-2026-12-15.zh-CN.md)）。
+故障切换默认仍跳过 hysteria2（`settings.skip_hysteria`）：它的 TCP 端口在 QUIC 数据面被限成
+0 字节时照样能握手，正是"探测会说谎、切换会白等几分钟"的那类情况。
 
 每次决策都落一行原因——"它自己换了节点"是网络里最难查的一句话：
 
 ```
-2026-12-08 14:03:15  [auto] 不健康 cf（3.41s，连续 1 次）
-2026-12-08 14:03:20  [auto] 二次探测恢复 1.34s，不切换
-2026-12-08 14:41:02  [auto] 二次探测仍不健康（超时）
-2026-12-08 14:41:04  [auto] 已切换到 reality-tcp，1.22s
+2026-12-15 16:20:41 [auto] 不健康 LA-REALITY（gstatic=4.20s cp.cloudflare.com=4.61s api.openai.com=4.85s，连续 3/3）
+2026-12-15 16:20:41 [auto] 过滤掉 1 个候选（hysteria2 / 10 分钟内拉黑过）
+2026-12-15 16:20:42 [auto] 开始切换，按优先级尝试 2 个候选
+2026-12-15 16:20:46 [auto]   切换到 LA-CF-WS（sub.example.com:443）验证通过 gstatic=1.22s cp.cloudflare.com=1.31s api.openai.com=1.40s
 ```
+
+（示例日志，格式与措辞取自 `server.py`。）
 
 每节点握手延迟也是同一套探测（TCP connect ×3 取最小，缓存 20 s），节点卡片上直接显示：
 450 ms 以下绿、750 ms 以下黄、其余红；hysteria2 显示 `UDP`，因为用 TCP 去测 QUIC 端口是自欺欺人。
@@ -192,7 +200,11 @@ Windows 侧用法：
 .\scripts\auto-switch.ps1 -Watch         # 常驻，60 s 一轮
 .\scripts\auto-switch.ps1 -Force cf      # 立刻切到 cf
 .\scripts\auto-switch.ps1 -Pin cf        # 锁定，自动切换跳过
+.\scripts\auto-switch.ps1 -Unpin         # 解除锁定
 ```
+
+内核不在运行时，`auto-switch.ps1` 会先拉起 `cf`（Cloudflare 隧道）而不是 `tcp`——
+新布局里 WS 隧道在校园网/运营商环境下最稳。
 
 ## 分流表
 <p align="center"><img src="assets/routing.png" alt="一次请求的三个出口" width="100%"></p>

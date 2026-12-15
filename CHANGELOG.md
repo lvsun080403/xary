@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.5.0 — 2026-12-15
+
+A pin stays a pin, and the example configs match the new server layout (REALITY 443/2053 + VLESS-WS
+behind a named Cloudflare Tunnel).
+
+### Changed
+- **macOS panel: a manually pinned node is never auto-unpinned or switched away.** It is still
+  probed every 15 s and unhealthy rounds are logged (`锁定节点 … 探测不健康 … 保持锁定不切换`), but
+  the auto-route thread no longer clears `pinned` after three bad rounds. On 2026-12-15 the old
+  watchdog moved a Mac off the pinned WS node while the REALITY fallback was stalled by the ISP,
+  leaving the machine without an exit for several minutes.
+- Windows `auto-switch.ps1`: when the core is not running, the fallback starts the `cf` node
+  (Cloudflare tunnel) instead of the lowest-rank node (`tcp`); it falls back to lowest `rank` only
+  when no `cf` entry exists.
+- Windows: new `scripts/auto-pin.json`, shipped pinned to `cf`. `win/auto-pin.json` is runtime
+  state and is ignored in git.
+- `mac/runtime/nodes.example.json` reduced to the three-node layout: `LA-REALITY` (:443),
+  `LA-REALITY-2053` (:2053), `LA-CF-WS` (VLESS-WS through the tunnel). The two hysteria2 nodes and
+  `LA-REALITY-22` are gone; `node.example.json` is the WS node with `pinned: true`.
+- README (EN / 中文) and `docs/architecture.md`, `mac/README.md`, `win/README.md`: auto-route
+  sections rewritten to the actual 1.4.3+ algorithm (three-target parallel probe, 2-round candidate
+  verification, 10-minute `bad.json` blacklist, rollback to the previous node) and the new pin
+  semantics.
+- New `docs/server-migration-2026-12-15.zh-CN.md`: the 12-15 server move — Xray 26.11.9, REALITY
+  on 443/2053, VLESS-WS on 127.0.0.1:8080, named Cloudflare Tunnel over QUIC (http2 tried and
+  reverted), and the Mac / Windows / mobile changes. `docs/session-log.zh-CN.md` gains the
+  2026-12-15 entry.
+
+### Fixed
+- `git grep` no longer finds a mixed set of example addresses: every placeholder node in the repo
+  uses `203.0.113.10`.
+
+### Upgrading
+- Replace `mac/runtime/panel/server.py` (restart the panel) and `win/scripts/auto-switch.ps1`.
+  Existing `node.json` / `auto-pin.json` pins keep working unchanged.
+
 ## 1.4.6 — 2026-12-14
 
 ### Windows — watchdog hardening: one instance, bypass list kept
