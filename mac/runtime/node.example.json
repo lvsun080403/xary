@@ -1,16 +1,16 @@
 {
-  "address": "sub.example.com",
-  "port": 443,
+  "address": "203.0.113.10",
+  "port": 2053,
   "uuid": "00000000-0000-4000-8000-000000000000",
-  "serverName": "sub.example.com",
-  "transport": "ws",
-  "path": "/ws",
-  "host": "sub.example.com",
+  "publicKey": "PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER001",
+  "shortId": "0000000000000000",
+  "serverName": "www.cloudflare.com",
+  "spiderX": "/SPX_PLACEHOLDER",
   "fingerprint": "chrome",
+  "flow": "xtls-rprx-vision",
   "socksPort": 10809,
   "httpPort": 10810,
   "type": "vless",
-  "name": "LA-CF-WS",
-  "label": "LA-CF-WS",
-  "pinned": true
+  "name": "LA-REALITY-2053",
+  "label": "LA-REALITY-2053"
 }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.1 — 2026-12-16
+
+State-only update, no code changes. The 12-16 macOS snapshot unpinned the node and moved the active
+exit to `LA-REALITY-2053`; this release makes the shipped template and package runtime agree with it.
+
+### Changed
+- `mac/runtime/node.example.json` is now the REALITY node `LA-REALITY-2053` (`:2053`, `www.cloudflare.com`,
+  `xtls-rprx-vision`) with no `pinned` flag — i.e. a plain auto-routed node. 1.5.0 shipped the WS
+  node template with `pinned: true`.
+- Release packages regenerate `runtime/node.json` (and the copy inside `XaryNative.app`) from
+  `node.example.json`, so a fresh extract starts on `LA-REALITY-2053` instead of the 1.5.0
+  auto-selected WS node.
+- `docs/session-log.zh-CN.md`: 2026-12-16 entry — on campus Wi-Fi the CF-WS tunnel timed out, the
+  manual pin was cleared, and REALITY-2053 was measured at 1.0–1.2 s latency with ~1.2–1.5 s GPT TTFB;
+  `nodes.json`, `settings.json` and the panel are unchanged from v7.
+
 ## 1.5.0 — 2026-12-15
 
 A pin stays a pin, and the example configs match the new server layout (REALITY 443/2053 + VLESS-WS

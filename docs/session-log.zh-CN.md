@@ -227,3 +227,13 @@ curl -s -X POST http://127.0.0.1:2080/api/node  -d '{"index":5}'
 ## 2026-12-15 补充：新服务器切换记录
 
 迁机与三端改动的完整记录见 [`server-migration-2026-12-15.zh-CN.md`](server-migration-2026-12-15.zh-CN.md)。
+
+## 2026-12-16 更新：解除锁定，活跃节点改为 LA-REALITY-2053
+
+- 状态更新，无代码改动：`nodes.json`、`settings.json`、面板与 v7 相同。
+- 活跃节点从 `LA-CF-WS` 改为 `LA-REALITY-2053`（`203.0.113.10:2053`，REALITY，flow `xtls-rprx-vision`，
+  SNI `www.cloudflare.com`）；`node.json` 与 `config.json` 同步更新，`pinned` 字段已清除。
+- 原因：校园网 / 192.168.2.x 环境下 CF-WS 隧道超时；自动选路保持开启，REALITY-2053 实测延迟
+  1.0–1.2 s，GPT TTFB 约 1.2–1.5 s。
+- `mac/runtime/node.example.json` 模板随之改为 `LA-REALITY-2053` 且不再带 `pinned`；1.5.1 发布包
+  的 `runtime/node.json` 由该模板生成。
