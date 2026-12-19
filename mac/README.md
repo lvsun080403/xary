@@ -6,6 +6,7 @@ everything it needs lives inside `Contents/Resources/runtime/`.
 ```
 XaryNative.app/Contents/
 ├─ MacOS/Xary                 compiled Swift shell (main.swift)
+XaryProxySync                 user-level session env sync helper (source/Sync.swift; system/)
 ├─ Resources/AppIcon.icns
 └─ Resources/runtime/
    ├─ xray                    Xray 26.11.9, arm64
@@ -134,11 +135,12 @@ the panel itself is the thing that is broken.
 ## Build from source
 
 ```bash
-./build-app.sh            # swiftc main.swift → XaryNative.app skeleton + runtime copy
+./build-app.sh            # swiftc main.swift → XaryNative.app; Sync.swift → XaryProxySync (--selftest)
 ```
 
-`build-app.sh` compiles `source/main.swift`, writes `Info.plist`, copies `runtime/`, and ad-hoc
-signs (`codesign --force --deep --sign -`). It reproduces the shipped structure; the shipped
+`build-app.sh` compiles `source/main.swift`, writes `Info.plist`, copies `runtime/`, compiles
+`source/Sync.swift` to `build/XaryProxySync` and runs its `--selftest`, then ad-hoc signs
+(`codesign --force --deep --sign -`). It reproduces the shipped structure; the shipped
 bundle was built this way on Apple silicon. Intel is untested — the bundled `xray` is arm64 only.
 
 ## Start at login

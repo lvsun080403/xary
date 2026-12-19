@@ -237,3 +237,23 @@ curl -s -X POST http://127.0.0.1:2080/api/node  -d '{"index":5}'
   1.0–1.2 s，GPT TTFB 约 1.2–1.5 s。
 - `mac/runtime/node.example.json` 模板随之改为 `LA-REALITY-2053` 且不再带 `pinned`；1.5.1 发布包
   的 `runtime/node.json` 由该模板生成。
+
+## 2026-12-19 更新：XaryProxySync —— 让原版 ChatGPT 桌面端走 Xary
+
+- 现象：Xary 的规则分流与 `LA-REALITY-2053` 正常，浏览器可代理；原版 ChatGPT 桌面端仍偶发直连超时，
+  单轮日志出现 5 次模型输出重试后回退到 HTTP。原因是 ChatGPT 桌面端不读 macOS 系统代理，只看进程
+  启动时的环境变量（Node 系 `fetch` 需 `NODE_USE_ENV_PROXY=1`）。
+- 新增用户级 LaunchAgent `local.xary.proxy-sync`（`source/Sync.swift` → `XaryProxySync`）：每约 4 s 检查
+  HTTP/HTTPS 系统代理为 `127.0.0.1:10810`、`xray.pid` 存活且可执行路径等于包内 `runtime/xray`、并且
+  `lsof` 显示 10810 只有该 pid 监听；满足则 `launchctl setenv` 写入 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、
+  `NODE_USE_ENV_PROXY=1`，不满足只撤销自己写过的值。已有同名变量不改写（`existing-<VAR>`）；
+  每 60 s 复查监听者。
+- 安装/检查/撤销：`system/install-sync.sh`（同版本复用、异版本停止）、`system/check-gpt.command`
+  （只读，读 `~/.codex/logs_2.sqlite` 与 `~/Library/Logs/com.openai.codex` 最近 10 分钟统计）、
+  `system/rollback-sync.command`（bootout + `--remove` + 归档到 `XaryProxySync.disabled-<时间>`）。
+- 实测（一次短会话）：安装后 ⌘Q 退出 ChatGPT，从原图标重新打开，云端连接约 1.68 s 完成初始化；
+  最初约 5 分钟日志里模型重试、HTTP 回退、云端连接错误均为 0。其它应用的普通 WebSocket 当天仍出现过
+  直连超时。空闲窗口 0 重试不代表模型连接一定正常，需发消息后复查计数。
+- 保留 v8 的规则分流、自动选路与当前节点 `LA-REALITY-2053`；未改服务器、未改 ChatGPT 本体、未改已装
+  Xary 核心。
+

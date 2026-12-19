@@ -12,5 +12,6 @@
   "httpPort": 10810,
   "type": "vless",
   "name": "LA-REALITY-2053",
-  "label": "LA-REALITY-2053"
+  "label": "LA-REALITY-2053",
+  "auto_selected": true
 }

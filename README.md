@@ -57,6 +57,7 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Auto-route | `auto_route_tick()` in the panel, 15 s | `scripts/auto-switch.ps1`, 60 s |
 | Latency | TCP handshake ×3 per node, cached 20 s | same probe, `-Status` |
 | Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
+| Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Binaries in git | no — Release asset | no — Release asset |
 
 ## Quick start
@@ -86,6 +87,25 @@ starts. Without that, restarting the app silently dropped the browser back to a 
 while the core kept running — the kind of failure that looks like "the proxy is broken" until you
 check `networksetup -getwebproxy`. The same file holds the toggles, so the panel always comes back
 to the state you left it in.
+
+#### Optional: ChatGPT desktop env sync (macOS)
+
+The original ChatGPT desktop app does not read the macOS system proxy; it only sees the proxy
+environment it was started with. `XaryProxySync` (1.6.0+) is a user-level LaunchAgent that mirrors
+Xary's real state — system proxy on and the bundled `xray` owning `127.0.0.1:10810` — into the GUI
+login session (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_USE_ENV_PROXY`), and unsets only the
+values it set when Xary's proxy goes off:
+
+```bash
+bash system/install-sync.sh       # run inside the extracted macOS release
+system/check-gpt.command          # read-only: env vars, running ChatGPT env, last-10-min retry counts
+# fully quit ChatGPT (⌘Q), then reopen it from the original icon
+system/rollback-sync.command      # uninstall and archive the service
+```
+
+It never overwrites a variable that was already set, never touches Xary's system proxy or routing,
+and does not modify ChatGPT. State machine, limits and the one measured session:
+[`docs/chatgpt-env-sync.md`](docs/chatgpt-env-sync.md).
 
 ### Windows
 
@@ -287,9 +307,10 @@ If you only ever publish the good run, the next person with a broken path has no
 ```
 xary/
 ├─ mac/
-│  ├─ source/        main.swift · pathcheck.py · bench_node.py · bench_gpt.py
+│  ├─ source/        main.swift · Sync.swift · pathcheck.py · bench_node.py · bench_gpt.py
 │  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
-│  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist (LaunchAgents)
+│  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist · local.xary.proxy-sync.plist (LaunchAgents)
+│  │                 install-sync.sh · check-gpt.command · rollback-sync.command
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
 │  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
@@ -303,6 +324,7 @@ xary/
 │  ├─ rotate-ip.md
 │  ├─ ip-filtered.md
 │  ├─ desensitization.md
+│  ├─ chatgpt-env-sync.md
 │  └─ session-log.zh-CN.md
 └─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
 ```
@@ -342,6 +364,8 @@ that produced zero hits.
 - [ ] One `auto-nodes.json` schema shared by both platforms
 - [ ] Universal macOS binary (`xray` is arm64 only today)
 - [ ] `brew install --cask` tap, and a signed + notarized `.app`
+- [x] macOS: user-session proxy env sync (`XaryProxySync`) so the ChatGPT desktop app started from its
+      own icon uses the local proxy (`docs/chatgpt-env-sync.md`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

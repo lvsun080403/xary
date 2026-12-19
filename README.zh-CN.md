@@ -56,6 +56,7 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 | 自动选路 | 面板内 `auto_route_tick()`，15 s 一轮 | `scripts/auto-switch.ps1`，60 s 一轮 |
 | 延迟 | 每节点 TCP 握手 ×3，缓存 20 s | 同一套探测，`-Status` 直接看 |
 | 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 启动文件夹快捷方式 |
+| 登录环境同步 | `XaryProxySync` LaunchAgent：给 ChatGPT 桌面端注入代理变量（`docs/chatgpt-env-sync.md`） | — |
 | 安装 | 拖进 `~/Applications`，清一次 quarantine | 解压即用，不写注册表 |
 
 ## 快速开始
@@ -88,6 +89,23 @@ open ~/Applications/XaryNative.app
 每次开关都会把状态写进 `settings.json`，面板启动时按它恢复。没有这一步时，重启 App 会把浏览器
 悄悄切回直连、而内核还在跑 —— 症状是「代理坏了」，直到你去看 `networksetup -getwebproxy`。
 同一个文件还存着广告拦截、国内直连、自动选路三个开关，所以面板总是回到你离开时的状态。
+
+#### 可选：让 ChatGPT 桌面端用上 Xary（macOS 登录环境同步）
+
+原版 ChatGPT 桌面端不读 macOS 系统代理，它只看自己启动时的环境变量。`XaryProxySync`（1.6.0 起随 macOS 包提供）
+是一个用户级 LaunchAgent：Xary 系统代理开启、且包内 `xray` 正在监听 `127.0.0.1:10810` 时，它用
+`launchctl setenv` 把 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`NODE_USE_ENV_PROXY` 写进当前 GUI 登录会话；
+Xary 系统代理关闭时只撤销它自己设置的值。
+
+```bash
+bash system/install-sync.sh       # 在解压的 macOS 包里执行
+system/check-gpt.command          # 只读检查：四个变量、ChatGPT 进程环境、最近 10 分钟重试计数
+# 用 ⌘Q 完全退出 ChatGPT，再从原图标重新打开
+system/rollback-sync.command      # 撤销服务并归档
+```
+
+不改写已有的同名变量、不动 Xary 的系统代理和分流、不修改 ChatGPT 本体。原理、状态机与一次实测见
+[`docs/chatgpt-env-sync.md`](docs/chatgpt-env-sync.md)。
 
 ### Windows
 

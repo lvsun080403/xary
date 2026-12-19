@@ -45,6 +45,15 @@ if [ -f runtime/AppIcon.icns ]; then cp runtime/AppIcon.icns "$RES/AppIcon.icns"
 echo "==> ad-hoc sign"
 codesign --force --deep --sign - "$APP" 2>/dev/null || echo "   (codesign failed — fine for local use)"
 
+# user-level login-environment sync helper (ChatGPT desktop app proxy env)
+SYNC="build/XaryProxySync"
+if [ -f source/Sync.swift ]; then
+  echo "==> compiling Sync.swift"
+  swiftc -swift-version 5 -o "$SYNC" source/Sync.swift
+  "$SYNC" --selftest
+fi
+
 echo
 echo "built: $APP"
+[ -f "$SYNC" ] && echo "built: $SYNC"
 echo "install: xattr -dr com.apple.quarantine $APP && open $APP"

@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.6.0 — 2026-12-19
+
+macOS: new user-level `XaryProxySync` LaunchAgent so the original ChatGPT desktop app — which only
+reads proxy environment variables — can use Xary when launched from its own icon. Windows side is
+unchanged.
+
+### Added
+- `mac/source/Sync.swift` → `XaryProxySync` (arm64, ~105 KB): `--watch` loop (every ~4 s, listener
+  re-checked every 60 s) that turns Xary's real state — system HTTP/HTTPS proxy at
+  `127.0.0.1:10810`, `xray.pid` alive with the exact `runtime/xray` executable path, and that pid
+  as the only listener on 10810 — into `launchctl setenv` session variables `HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY`, `NODE_USE_ENV_PROXY=1`; unset on deactivate; never overwrites values
+  already present (`existing-<VAR>`); ownership marker + value-match guard on unset.
+- `mac/system/install-sync.sh` (idempotent, version-guarded, rewrites plist path to the current
+  home, lints and bootstraps `local.xary.proxy-sync.plist`), `check-gpt.command` (read-only: env
+  check, running ChatGPT process env, last-10-min retry/fallback counts from local Codex logs),
+  `rollback-sync.command` (bootout, `--remove`, archive to `XaryProxySync.disabled-<ts>`),
+  `local.xary.proxy-sync.plist`.
+- `docs/chatgpt-env-sync.md` — state table, install/check/rollback, limits, build, and the single
+  2026-12-19 measurement (cloud connection initialised ≈1.68 s after relaunch, zero retries /
+  fallbacks in the first ~5 minutes).
+- `mac/build-app.sh` now also compiles `Sync.swift` and runs `--selftest`.
+- README (EN / 中文), `mac/README.md`, `docs/session-log.zh-CN.md` (2026-12-19 entry).
+
+### Changed
+- `mac/runtime/node.example.json` carries `"auto_selected": true`, matching the v9 runtime snapshot;
+  the active node stays `LA-REALITY-2053`, auto-route on, no pin. `nodes.json`, `settings.json`,
+  panel, routing rules, shell app and the Windows tree are unchanged from 1.5.1.
+
 ## 1.5.1 — 2026-12-16
 
 State-only update, no code changes. The 12-16 macOS snapshot unpinned the node and moved the active

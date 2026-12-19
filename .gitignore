@@ -29,3 +29,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 win/auto-pin.json
+
+# built macOS sync helper (source: mac/source/Sync.swift)
+XaryProxySync
