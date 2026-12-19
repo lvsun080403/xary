@@ -285,3 +285,21 @@ curl -s -X POST http://127.0.0.1:2080/api/node  -d '{"index":5}'
   `/realtime/sd` 405、TLS 校验通过。macOS 侧未改动，仍为 1.6.0 的 `XaryProxySync` 方案。
 - 去敏占位符：203.0.113.10、sub.example.com、UUID 全零、公钥/密码占位；本地测试后未改服务器与
   ChatGPT 本体。
+
+
+## 2026-12-19 晚间：服务器 BBR —— 交替 A/B 与回滚归档
+
+- 洛杉矶 VPS 为新连接启用 TCP BBR，队列保持 `fq_codel`，未重启 Xray、隧道或系统，未改动 v9 客户端、
+  分流规则与历史包。启动配置写入并复核，未做重启验证。
+- 同一 Mac、同一线路、同一节点（LA-REALITY-2053，规则分流）按 CUBIC、BBR、CUBIC、BBR 交替，
+  每组串行三次，每种算法每项 6 个样本，只取成功样本中位数：ChatGPT 首页 HTML 4.40 s → 2.81 s
+  （−36.2%），Google 首页 2.05 s → 2.08 s（+1.7%），256 KiB（Cloudflare）7.28 s → 2.84 s
+  （−61.0%，完成数 5/6 → 6/6）；首字节中位 1.22 → 1.41 s。
+- 分段检查：本机到 Wi-Fi 网关 15/15 有响应，平均 2.67 ms；国内镜像 1 MiB 经直连约 0.52–0.53 s；
+  VPS 本机请求 Google / ChatGPT 首页约 0.14 / 0.24 s；VPS 到客户端部分连接存在重传，样本往返约 230 ms。
+- BBR 后 Google 首页端口复测（每端口 4 次，新连接后复用同连接）：REALITY 443 新连接 2.27 s、
+  复用 0.61 s；REALITY 2053 新连接 1.53 s、复用 0.54 s —— 维持 2053。
+- 归档：`mac/system/linux/` 收录 `modules-load.d/90-xary-bbr.conf`、`sysctl.d/90-xary-bbr.conf`、
+  `original.conf`（`net.ipv4.tcp_congestion_control = cubic`）与 `revert.sh`；服务器备份目录沿用
+  部署时的 `/root/xary-tcp-v9-20261219/`。回滚脚本会把默认算法切回 CUBIC，并只移走仍与备份内容
+  一致的两份启动配置。数据不代表模型生成速度。

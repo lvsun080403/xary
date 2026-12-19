@@ -59,6 +59,7 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
+| Server-side BBR (1.8.0) | optional, Linux only — rollback kit in `mac/system/linux/` (`docs/network-2026-12-19.zh-CN.md`) | same |
 | Binaries in git | no — Release asset | no — Release asset |
 
 ## Quick start
@@ -219,6 +220,25 @@ setting**. `还原语音网络.cmd` removes the `hosts` entries and stops the re
 the rules; run it before stopping Xary. `auto-switch.ps1 -Watch` keeps the relay alive while the
 hosts block is present. Details and limits: [docs/win-voice-network.md](docs/win-voice-network.md).
 
+## Server tuning — BBR (2026-12-19)
+
+The macOS app and the routing table are unchanged; this is server-side. On the Los Angeles VPS, TCP
+BBR was enabled for new connections (`fq_codel` kept), then measured with interleaved CUBIC / BBR
+runs on the same Mac and the same node (LA-REALITY-2053, rule mode).
+
+| Test | CUBIC median | BBR median | Change | TTFB |
+|---|---:|---:|---:|---:|
+| ChatGPT home HTML | 4.40 s | 2.81 s | −36.2% | 1.22 → 1.41 s |
+| Google home HTML | 2.05 s | 2.08 s | +1.7% | 1.23 → 1.43 s |
+| 256 KiB download | 7.28 s | 2.84 s | −61.0% | 1.41 → 1.52 s |
+
+Connect-heavy transfers gain; TTFB-bound small responses change little, and the numbers say nothing
+about model generation speed. A per-port Google retest kept REALITY 2053 (new connection 1.53 s vs
+2.27 s on 443). No reboot was performed; boot-time persistence was written and verified by reading,
+not by rebooting. Rollback kit and the full sample lists:
+[`mac/system/linux/`](mac/system/linux/README.md) ·
+[`docs/network-2026-12-19.zh-CN.md`](docs/network-2026-12-19.zh-CN.md). The app never touches the server.
+
 ## The routing table
 
 <p align="center"><img src="assets/routing.png" alt="request fan-out: direct, proxy, block" width="100%"></p>
@@ -329,6 +349,7 @@ xary/
 │  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
 │  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist · local.xary.proxy-sync.plist (LaunchAgents)
 │  │                 install-sync.sh · check-gpt.command · rollback-sync.command
+│  │                 linux/ — BBR drop-ins · original.conf · revert.sh (server-side, optional)
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
 │  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
@@ -345,6 +366,8 @@ xary/
 │  ├─ desensitization.md
 │  ├─ chatgpt-env-sync.md
 │  ├─ win-voice-network.md
+│  ├─ network-2026-12-19.zh-CN.md
+│  ├─ xary-session.md
 │  └─ session-log.zh-CN.md
 └─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
 ```
@@ -388,6 +411,8 @@ that produced zero hits.
       own icon uses the local proxy (`docs/chatgpt-env-sync.md`)
 - [x] Windows: ChatGPT-first failover, REALITY/TCP-443 candidate, and the voice-network loopback
       relay (`docs/win-voice-network.md`)
+- [x] Server-side BBR experiment, interleaved A/B numbers and a rollback kit
+      (`mac/system/linux/`, `docs/network-2026-12-19.zh-CN.md`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

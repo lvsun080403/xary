@@ -132,6 +132,16 @@ probe that lies.
 These are the same operations the panel performs, minus the HTTP layer — useful over SSH or when
 the panel itself is the thing that is broken.
 
+## Server-side BBR (optional, Linux only)
+
+The macOS app never modifies the server. The Los Angeles VPS had TCP BBR enabled for new
+connections (queue stays `fq_codel`) and was measured on the same Mac, node and rule mode:
+ChatGPT home HTML median 4.40 s → 2.81 s, 256 KiB download 7.28 s → 2.84 s, Google home
+2.05 s → 2.08 s, TTFB 1.22 → 1.41 s. Drop-in configs, the original CUBIC setting, `revert.sh` and
+the migration/rollback steps are archived in [`system/linux/`](system/linux/README.md); full
+samples and caveats are in [`docs/network-2026-12-19.zh-CN.md`](../docs/network-2026-12-19.zh-CN.md).
+Run those shell commands on the Debian server, never on the Mac.
+
 ## Build from source
 
 ```bash

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.8.0 — 2026-12-19
+
+Server-side BBR tuning and the benchmark that justified it; the macOS app, the Windows scripts
+and the routing table are unchanged.
+
+### Added
+- `mac/system/linux/` — BBR drop-in configs for Debian 12 (`modules-load.d/90-xary-bbr.conf`,
+  `sysctl.d/90-xary-bbr.conf`), the original CUBIC setting (`original.conf`), `revert.sh`, and a
+  README covering read-only checks, equal-environment migration and rollback.
+- `docs/network-2026-12-19.zh-CN.md` — interleaved CUBIC / BBR runs on one Mac and one node:
+  ChatGPT home HTML 4.40 s → 2.81 s (−36.2%), 256 KiB download 7.28 s → 2.84 s (−61.0%),
+  Google home 2.05 s → 2.08 s (+1.7%); TTFB 1.22 → 1.41 s. Per-port Google retest: REALITY 2053
+  kept (new connection 1.53 s vs 2.27 s on 443). Full sample lists included.
+- `docs/xary-session.md` — v10 session record.
+
+### Notes
+- The app never touches the server. BBR applies to new connections only (existing ones may stay
+  on CUBIC); `fq_codel` is kept; no reboot was performed; boot-time persistence was written and
+  reviewed but not tested by reboot.
+- Windows voice-network docs from 1.7.0 carry over unchanged.
+
 ## 1.7.0 — 2026-12-19
 
 Windows: the ChatGPT desktop app's realtime voice path gets a loopback relay, auto-route probes

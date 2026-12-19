@@ -58,6 +58,7 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 | 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 启动文件夹快捷方式 |
 | 登录环境同步 | `XaryProxySync` LaunchAgent：给 ChatGPT 桌面端注入代理变量（`docs/chatgpt-env-sync.md`） | — |
 | 语音网络（1.7.0） | — | 回环 HTTPS 转发 + 四条精确 `hosts` + 证书状态分流规则（`docs/win-voice-network.md`） |
+| 服务器侧 BBR（1.8.0） | 可选，Linux 专用 —— `mac/system/linux/`（`docs/network-2026-12-19.zh-CN.md`） | 同左 |
 | 安装 | 拖进 `~/Applications`，清一次 quarantine | 解压即用，不写注册表 |
 
 ## 快速开始
@@ -240,6 +241,24 @@ ChatGPT 桌面端的语音网络直连 `chatgpt.com` 和 `ab.chatgpt.com`；Wind
 再撤规则，要在停掉 Xary 之前运行；`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会保持转发进程。
 细节与限制：[docs/win-voice-network.md](docs/win-voice-network.md)。
 
+## 服务器调优：BBR（1.8.0）
+
+macOS 应用和分流表没有变化，这一节改的是服务器。洛杉矶 VPS 为新连接启用 TCP BBR（队列保持
+`fq_codel`），然后在同一台 Mac、同一条线路、同一个节点（LA-REALITY-2053，规则分流）上按
+CUBIC / BBR 交替实测：
+
+| 测试 | CUBIC 中位数 | BBR 中位数 | 变化 | 首字节 |
+|---|---:|---:|---:|---:|
+| ChatGPT 首页 HTML | 4.40 s | 2.81 s | −36.2% | 1.22 → 1.41 s |
+| Google 首页 HTML | 2.05 s | 2.08 s | +1.7% | 1.23 → 1.43 s |
+| 256 KiB 下载 | 7.28 s | 2.84 s | −61.0% | 1.41 → 1.52 s |
+
+改善主要在数据传输耗时，首字节受限的小响应变化不大，数据也不代表模型生成速度。之后按端口复测
+Google 首页，维持 REALITY 2053（新连接 1.53 s，443 为 2.27 s）。未重启服务器；开机持久化配置
+写入并复核，但没有做重启验证。回滚套件与完整样本：
+[`mac/system/linux/`](mac/system/linux/README.md) ·
+[`docs/network-2026-12-19.zh-CN.md`](docs/network-2026-12-19.zh-CN.md)。应用本身不会修改服务器。
+
 ## 分流表
 <p align="center"><img src="assets/routing.png" alt="一次请求的三个出口" width="100%"></p>
 
@@ -309,6 +328,7 @@ ChatGPT 桌面端的语音网络直连 `chatgpt.com` 和 `ab.chatgpt.com`；Wind
 - [ ] Homebrew cask + 签名公证
 - [x] Windows：以 ChatGPT 为探针的自动切换、REALITY/TCP 443 候选、语音网络回环转发
       （`docs/win-voice-network.md`）
+- [x] 服务器侧 BBR：交替 A/B 实测数据与回滚套件（`mac/system/linux/`、`docs/network-2026-12-19.zh-CN.md`）
 - [ ] 延迟页改成最近 100 次探测的曲线，而不是一个数
 
 ## License
