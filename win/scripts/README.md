@@ -19,6 +19,10 @@ Xary\
 ├─ rules\                规则（与程序分离，单独维护）
 │   ├─ rules.yaml        可读版，带分类注释
 │   └─ rules.json        机器版，Xray 实际读取
+├─ presets\              自动切换的三个候选（占位符，换你自己的工作版本）
+│   ├─ client-tcp443.json   REALITY/TCP 443（1.7.0 新增）
+│   ├─ client-tcp.json      REALITY/TCP 2053
+│   └─ client-cf.json       VLESS/WS + Cloudflare Tunnel
 ├─ node.example.json     节点模板
 ├─ make-config.ps1       合成器：node.json + rules.json → config.json
 ├─ switch-proxy.ps1      系统代理开关（bat 调用）
@@ -63,6 +67,9 @@ Xary\
 | 只关代理，保留进程 | `2-断开.bat` |
 | 彻底停 | `3-关闭节点.bat` |
 | 看/改规则 | `4-查看规则.bat` |
+| 自动切换 | `5-自动切换.bat` |
+| 节点状态 | `6-节点状态.bat` |
+| 语音网络（1.7.0） | `启用语音网络.cmd` / `还原语音网络.cmd` |
 
 ---
 
@@ -104,8 +111,9 @@ Xary\
 
 ## 自动切换与锁定
 
-`auto-switch.ps1` 每 60 s 经代理探一次 `generate_204`，连续失败（阈值 `-FailTT`，默认 8 s）才切到
-`auto-nodes.json` 里下一个 rank 的候选；`-Watch` 常驻，单实例。
+`auto-switch.ps1` 每 60 s 经正在运行的内核探测 ChatGPT：先 `chatgpt.com/robots.txt`，再
+`codex-cloud-backend.chatgpt.com/`，超时阈值 `-FailTT`（默认 8 s）。两个目标都没回应才算输掉
+一轮；**连续两轮**没回应进入切换流程，切之前还有 **180 s** 冷却。`-Watch` 常驻，单实例。
 
 ```powershell
 .\scripts\auto-switch.ps1 -Status        # 节点表：TCP 延迟 + 当前出口 IP
@@ -116,9 +124,35 @@ Xary\
 .\scripts\auto-switch.ps1 -Unpin         # 解除锁定
 ```
 
-- 锁定文件是配置目录下的 `auto-pin.json`（`{"id":"cf","at":"…"}`），仓库自带一份默认锁定 `cf`
-- 内核不在运行时，`-Once` / `-Watch` 会先拉起 `cf`（WS 隧道）而不是 `tcp`；没有 `cf` 条目时才按 rank 取第一个
+- 候选顺序按 `auto-nodes.json` 的 `rank`：`tcp443`（REALITY 443，rank 5）→ `tcp`（REALITY 2053，rank 10）→ `cf`（WS 隧道，rank 40）
+- 每个备用候选先在**自己的临时回环端口**上单独起一个内核，两个探测目标都通过，才动正在跑的主进程
+- 切换前会再测一次当前线路；已经恢复就不切。切完再测新线路，不通就拉回原节点
+- 所有候选都没通过验证时，原进程保持不动（日志：`没有通过验证的备用线路，保留原进程`）
+- 锁定文件是配置目录下的 `auto-pin.json`（`{"id":"tcp443","at":"…"}`）；锁定期间自动切换只跳过不探测
+- 内核不在运行时，`-Once` / `-Watch` 会先拉起锁定的节点；没锁定就拉 `cf`，没有 `cf` 再按 rank 取第一个
 - 锁定后 `-Pin` 之外没有自动解锁：自动切换看到 pin 直接跳过
+
+## 语音网络（1.7.0）
+
+ChatGPT 桌面端的语音网络会直连 `chatgpt.com` 和 `ab.chatgpt.com`。在代理环境里这两个名字可能
+解析到桌面端到不了的地址，而且 Windows 信任新证书前要查 `c.pki.goog` / `i.pki.goog` 的吊销状态。
+
+`启用语音网络.cmd` 做两件事：
+
+1. `voice-pki.ps1` 把 `full:c.pki.goog`、`full:i.pki.goog` 两条走代理的规则放到三个
+   `client-*.json` 规则表第一位（改前留 `.bak-yyyy-MM-dd` 备份，用 `xray run -test` 校验）
+2. `voice-setup.ps1` 启动 `skydive-relay.json`：四个回环地址上的纯 TCP 转发
+   （`127.79.17.1:443`→`chatgpt.com`、`127.79.17.2:443`→`ab.chatgpt.com`、
+   `127.79.17.3/.4` 的 80/443→`c.pki.goog` / `i.pki.goog`），全部经本机 HTTP 入站转发；
+   然后往 `hosts` 写入四个精确域名（提权一次、先备份 `hosts.bak-yyyy-MM-dd`、有冲突检查），
+   最后用 `curl --resolve` 经回环地址验证 HTTPS。
+
+没有 TLS 解密，没有替换证书，也不改浏览器设置。装完重启 ChatGPT 桌面端即可。
+
+`还原语音网络.cmd` 先删 `hosts` 块、停掉转发，再撤掉 PKI 规则——要在停止或卸载 Xary **之前**
+执行。`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会顺手把转发进程拉起来。
+
+手工执行与限制见 [`docs/win-voice-network.md`](../docs/win-voice-network.md)。
 
 ---
 

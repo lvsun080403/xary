@@ -1,0 +1,61 @@
+{
+  "log": {
+    "loglevel": "warning",
+    "access": "none"
+  },
+  "inbounds": [
+    {
+      "listen": "127.79.17.1",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-1-443",
+      "settings": { "address": "chatgpt.com", "port": 443, "network": "tcp" }
+    },
+    {
+      "listen": "127.79.17.2",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-2-443",
+      "settings": { "address": "ab.chatgpt.com", "port": 443, "network": "tcp" }
+    },
+    {
+      "listen": "127.79.17.3",
+      "port": 80,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-3-80",
+      "settings": { "address": "c.pki.goog", "port": 80, "network": "tcp" }
+    },
+    {
+      "listen": "127.79.17.3",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-3-443",
+      "settings": { "address": "c.pki.goog", "port": 443, "network": "tcp" }
+    },
+    {
+      "listen": "127.79.17.4",
+      "port": 80,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-4-80",
+      "settings": { "address": "i.pki.goog", "port": 80, "network": "tcp" }
+    },
+    {
+      "listen": "127.79.17.4",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "tag": "skydive-4-443",
+      "settings": { "address": "i.pki.goog", "port": 443, "network": "tcp" }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "xary-local",
+      "protocol": "http",
+      "settings": {
+        "servers": [
+          { "address": "127.0.0.1", "port": 10810 }
+        ]
+      }
+    }
+  ]
+}

@@ -16,14 +16,28 @@ Xary\
 │  ├─ rules.yaml               human-readable, annotated
 │  ├─ rules.json               machine form for make-config.ps1
 │  └─ routing-full.json        every group, for v2rayN import
+├─ presets\
+│  ├─ client-tcp443.json       REALITY/TCP on port 443 (1.7.0)
+│  ├─ client-tcp.json          REALITY/TCP on port 2053
+│  └─ client-cf.json           VLESS/WS behind Cloudflare Tunnel
 └─ scripts\
    ├─ 1-连接.bat                start core + system proxy on
    ├─ 2-断开.bat                system proxy off, core keeps running
    ├─ 3-关闭节点.bat            taskkill + proxy off
    ├─ 4-查看规则.bat            open rules.yaml in notepad
+   ├─ 5-自动切换.bat            ChatGPT-first failover loop
+   ├─ 6-节点状态.bat            node table: TCP latency + current exit IP
    ├─ 生成配置.bat              first run: node.json then config.json
    ├─ make-config.ps1           node.json + rules.json → config.json (+ xray -test)
    ├─ switch-proxy.ps1          HKCU proxy on/off with wininet refresh
+   ├─ auto-switch.ps1           failover, -Pin / -Unpin, relay supervisor in -Watch
+   ├─ auto-nodes.json           candidate list: id, name, config, rank
+   ├─ voice-pki.ps1             PKI routing rule in the presets (add / -Undo)
+   ├─ voice-setup.ps1           loopback HTTPS relay for ChatGPT voice (add / -Undo)
+   ├─ voice-hosts.ps1           marked blocks in hosts (elevates, backs up)
+   ├─ skydive-relay.json        six dokodemo-door inbounds → local HTTP inbound
+   ├─ 启用语音网络.cmd          1.7.0: install voice relay + hosts + PKI rule
+   ├─ 还原语音网络.cmd          undo both halves in the safe order
    └─ node.example.json         template
 ```
 
@@ -88,7 +102,9 @@ Two consequences worth knowing before you edit:
 
 `5-自动切换.bat` (or `auto-switch.ps1 -Watch`) keeps a candidate list in
 `scripts/auto-nodes.json` — `id`, `name`, `config`, `rank` — and switches only when the failure
-survives a second look:
+survives a second look. Since 1.7.0 the probe is **ChatGPT through the running core**:
+`chatgpt.com/robots.txt`, then `codex-cloud-backend.chatgpt.com/`, with an 8 s threshold
+(`-FailTT`). A round is lost only when both targets are silent:
 
 ```powershell
 .\scripts\auto-switch.ps1 -Status        # node table: TCP latency + current exit IP
@@ -99,18 +115,57 @@ survives a second look:
 .\scripts\auto-switch.ps1 -Unpin         # release the pin
 ```
 
-The probe is `curl -x http://127.0.0.1:10810 https://www.google.com/generate_204` — through the
-proxy, not at the ingress — with an 8 s threshold (`-FailTT`), a re-probe 5 s later, and a 120 s
-cooldown after any switch. If the core is not running when a tick starts, the script starts the
-`cf` node (Cloudflare tunnel) rather than the lowest-rank node, and falls back to the lowest `rank`
-only when no node with id `cf` exists. Decisions append to `auto.log` with a reason, e.g.
-`[auto] 不健康 cf（超时，连续 1 次）` → `[auto] 二次探测仍不健康` → `[auto] 已切换到 tcp，1.19s`.
+How a tick works:
+
+- one lost round is ignored; after **two consecutive** lost rounds the script waits out a
+  **180 s** cooldown since the last switch;
+- every other candidate is first started on its own temporary loopback port and must pass
+  **both** probe targets before the live core is touched (`独立端口探测未通过，未动主进程`);
+- the current line is probed again right before the swap; if it came back, the swap is abandoned;
+- after a successful swap the new line is probed once more; if that fails the old node is started
+  again;
+- when no candidate passes, the running core stays in place (`没有通过验证的备用线路，保留原进程`).
+
+Candidate order is the `rank` in `auto-nodes.json`: `tcp443` (REALITY/TCP on port 443, rank 5) →
+`tcp` (REALITY/TCP on 2053, rank 10) → `cf` (VLESS/WS behind Cloudflare Tunnel, rank 40). A
+successful switch sets the system proxy to that candidate's HTTP port. If the core is not running
+when a tick starts, the script starts the pinned node if there is one, else `cf`, else the lowest
+`rank`. Decisions append to `auto.log`, e.g. `两个目标均无响应 tcp 第 1 轮` →
+`备用 tcp443 两项均通过，原线路仍无响应，开始切换` → `已切换到 reality-tcp443，1.24s`.
 
 A pin lives in `auto-pin.json` next to the configs (`{"id":"cf","at":"…"}`); the repo ships
 `scripts/auto-pin.json` pinned to `cf` because the stock layout is used from behind a Cloudflare
 tunnel. Remove the file or run `-Unpin` to let auto-switch choose again.
 
 `6-节点状态.bat` prints the same table without touching the running core.
+
+## Voice network (1.7.0)
+
+The ChatGPT desktop app opens plain HTTPS to `chatgpt.com` and `ab.chatgpt.com` for its realtime
+voice network. Behind this tunnel those names can resolve to addresses the app cannot reach. The
+voice setup adds four loopback listeners and four `hosts` entries — a TCP relay, **not** a TLS
+interception, with no certificate replacement:
+
+| Loopback | Name | Through |
+|---|---|---|
+| `127.79.17.1:443` | `chatgpt.com` | local HTTP inbound → proxy |
+| `127.79.17.2:443` | `ab.chatgpt.com` | local HTTP inbound → proxy |
+| `127.79.17.3:80/443` | `c.pki.goog` | local HTTP inbound → proxy |
+| `127.79.17.4:80/443` | `i.pki.goog` | local HTTP inbound → proxy |
+
+The last two are Google's certificate-status services. `voice-pki.ps1` puts
+`full:c.pki.goog` and `full:i.pki.goog` at the top of the routing rules of
+`presets/client-tcp443.json`, `client-tcp.json` and `client-cf.json`, so Windows can fetch the
+CRL/OCSP answer before trusting a new certificate.
+
+Double-click `启用语音网络.cmd` while Xary is running: it adds the PKI rule (with a backup),
+starts `skydive-relay.json`, installs the marked `hosts` blocks (elevates once) and verifies
+`chatgpt.com/robots.txt` and `ab.chatgpt.com/` through the loopback addresses. Then quit and
+reopen the ChatGPT app. `还原语音网络.cmd` removes the `hosts` blocks and stops the relay first,
+then removes the PKI rule — do that before you stop or uninstall Xary.
+
+`auto-switch.ps1 -Watch` keeps the relay alive while the hosts block is present. Details,
+manual commands and limits: [../docs/win-voice-network.md](../docs/win-voice-network.md).
 
 ## Two front ends, pick one
 
@@ -125,10 +180,11 @@ scripts enforce the same rules: [../docs/v2rayn.md](../docs/v2rayn.md).
 
 ## Presets and policies
 
-`presets/client-tcp.json` (REALITY/TCP, port 2053) and `presets/client-cf.json` (VLESS/WS behind
-Cloudflare Tunnel) are complete, `xray run -test`-clean configs with placeholder endpoints — they
-are the candidates auto-route rotates through, and a working starting point for `make-config.ps1`
-not covering your transport yet.
+`presets/client-tcp443.json` (REALITY/TCP, port 443), `presets/client-tcp.json` (REALITY/TCP,
+port 2053) and `presets/client-cf.json` (VLESS/WS behind Cloudflare Tunnel) are complete,
+`xray run -test`-clean configs with placeholder endpoints — they are the candidates auto-route
+rotates through, and a working starting point for `make-config.ps1` not covering your transport
+yet. All three carry the two PKI rules at the top of their routing table.
 
 `policies/routing-direct.json` merges into the `routing` section to send AI/CDN domains direct;
 `policies/deepseek-proxyoverride.reg` does the Windows-proxy half of the same job. Both are

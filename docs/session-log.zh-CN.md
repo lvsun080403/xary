@@ -257,3 +257,31 @@ curl -s -X POST http://127.0.0.1:2080/api/node  -d '{"index":5}'
 - 保留 v8 的规则分流、自动选路与当前节点 `LA-REALITY-2053`；未改服务器、未改 ChatGPT 本体、未改已装
   Xary 核心。
 
+
+## 2026-12-19 更新：Windows 语音网络 —— 回环转发 + hosts + 证书状态规则
+
+- 现象：ChatGPT 桌面端语音网络直连 `chatgpt.com` / `ab.chatgpt.com` 走不通；Windows 信任新证书前
+  查 `c.pki.goog` / `i.pki.goog`，代理环境里直连拿到的是 HTML 页而不是 CRL，吊销检查静默失败。
+- 新增 `win/scripts/skydive-relay.json`：六个 `dokodemo-door` 入站监听 `127.79.17.1:443`
+  （chatgpt.com）、`127.79.17.2:443`（ab.chatgpt.com）、`127.79.17.3/.4` 的 80/443
+  （c.pki.goog / i.pki.goog），经本机 HTTP 入站 `127.0.0.1:10810` 转发。纯 TCP 转发，不解密 TLS、
+  不替换证书、不改浏览器设置。
+- 新增 `voice-hosts.ps1`（提权写 hosts，两个标记块 `# Xary Voice PKI 20261219 begin` /
+  `# Xary Skydive 20261219 begin`，冲突与重复检查、`hosts.bak-yyyy-MM-dd` 备份、监听者不是
+  xray.exe 时拒绝写入）、`voice-pki.ps1`（把 `full:c.pki.goog`、`full:i.pki.goog` 走代理的规则放到
+  三份 client 配置规则表第一位，`xray run -test -c stdin:` 预检，改前备份，重启主进程失败回滚，
+  `-Undo` 撤销）、`voice-setup.ps1`（起转发、装 hosts、`curl --resolve` 经回环验证 HTTPS，
+  `-TestOnly` / `-Undo`），以及 GBK 入口 `启用语音网络.cmd` / `还原语音网络.cmd`（撤销时先删 hosts、
+  停转发，再撤规则）。
+- `voice-pki.ps1` 的规则 `{"type":"field","domain":["full:c.pki.goog","full:i.pki.goog"],"outboundTag":"proxy"}`
+  同时写进 `win/rules/rules.json` 首位与 `rules.yaml` 的 `proxy_cert` 节。
+- 新增预置 `win/presets/client-tcp443.json`（REALITY/TCP 443）；`auto-nodes.json` 三个候选按 rank：
+  tcp443(5) → tcp(10) → cf(40)。
+- `auto-switch.ps1` 重写为以 ChatGPT 为探针：`chatgpt.com/robots.txt` 后接
+  `codex-cloud-backend.chatgpt.com/`；两个都沉默才算输一轮，连输两轮进入切换，冷却 180 s；
+  备用候选先在自己临时回环端口单独起内核验证两个目标；切前复测当前线路、切后再测新线路；
+  全不过保留原进程。`-Watch` 在 hosts 块存在时保持转发进程。
+- 实测（维护者 12-19 网络）：STUN 3/3、TCP 建立 5/5、`robots.txt` 200、`ab.chatgpt.com` 403、
+  `/realtime/sd` 405、TLS 校验通过。macOS 侧未改动，仍为 1.6.0 的 `XaryProxySync` 方案。
+- 去敏占位符：203.0.113.10、sub.example.com、UUID 全零、公钥/密码占位；本地测试后未改服务器与
+  ChatGPT 本体。

@@ -1,14 +1,21 @@
-﻿# auto-switch.ps1 — 故障切换：探测当前节点，连续不健康就按 rank 换到下一个
+﻿# auto-switch.ps1 — ChatGPT-first failover for the Windows presets
 #
-#   .\auto-switch.ps1 -Status          只打印状态与延迟，不动节点
-#   .\auto-switch.ps1 -Once            跑一轮健康检查，不健康就切换
-#   .\auto-switch.ps1 -Watch           常驻守护，每 60s 一轮
-#   .\auto-switch.ps1 -Force tcp|cf    立刻强制切到指定节点
-#   .\auto-switch.ps1 -Pin tcp|cf      锁定节点，自动切换跳过
-#   .\auto-switch.ps1 -Unpin           解除锁定
+#   .\auto-switch.ps1 -Status              print node table and exit-IP probe, touch nothing
+#   .\auto-switch.ps1 -Once                one health tick, switch if the line stays unhealthy
+#   .\auto-switch.ps1 -Watch               resident loop, one tick every 60 s
+#   .\auto-switch.ps1 -Force tcp443|tcp|cf switch to a candidate now
+#   .\auto-switch.ps1 -Pin tcp443|tcp|cf   pin a candidate; auto-route skips while pinned
+#   .\auto-switch.ps1 -Unpin               release the pin
 #
-# 候选来自 auto-nodes.json：{"id","name","config","rank"}，rank 小的先试。
-# 与 macOS 面板的 auto_route_tick() 同一套规则：一次抖动不切、二次确认、120s 冷却。
+# Candidates come from auto-nodes.json ({"id","name","config","rank"}), lowest rank first.
+# A tick probes ChatGPT through the running core (chatgpt.com/robots.txt, then the Codex
+# backend). One lost round is ignored; two consecutive lost rounds open a 180 s cooldown,
+# and every other candidate is first proven on its own temporary loopback port before the
+# live core is touched. The current line is re-probed right before the swap; if it came
+# back, the swap is abandoned. If every candidate fails preflight the running core stays.
+#
+# In -Watch mode the same loop also keeps skydive-relay.json alive when the voice-network
+# hosts block is present (see voice-setup.ps1).
 param(
   [switch]$Status,
   [switch]$Once,
@@ -25,13 +32,15 @@ $ErrorActionPreference = "Continue"
 $Root = $PSScriptRoot
 if (Test-Path (Join-Path $Root "..\app\xray.exe")) { $Root = (Resolve-Path (Join-Path $Root "..")).Path }
 
-$Exe     = Join-Path $Root "app\xray.exe"
+$Exe      = Join-Path $Root "app\xray.exe"
 $Manifest = Join-Path $Root "auto-nodes.json"
-$Log     = Join-Path $Root "auto.log"
-$StateF  = Join-Path $Root "auto-state.json"
-$PinF    = Join-Path $Root "auto-pin.json"
-$ProbeUrl  = "https://www.gstatic.com/generate_204"
-$ProbeUrl2 = "https://www.google.com/generate_204"
+$Log      = Join-Path $Root "auto.log"
+$StateF   = Join-Path $Root "auto-state.json"
+$PinF     = Join-Path $Root "auto-pin.json"
+$ProbeUrl  = "https://chatgpt.com/robots.txt"
+$ProbeUrl2 = "https://codex-cloud-backend.chatgpt.com/"
+$CooldownSec = 180
+$HostsMarker = "# Xary Skydive 20261219 begin"
 
 function Log($msg) {
   $line = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $msg
@@ -41,8 +50,9 @@ function Log($msg) {
 
 function Get-Nodes {
   $list = @(
-    @{ id = "tcp"; name = "reality-tcp"; config = "presets\client-tcp.json"; rank = 10 },
-    @{ id = "cf";  name = "vless-ws-cf"; config = "presets\client-cf.json";  rank = 40 }
+    @{ id = "tcp443"; name = "reality-tcp443"; config = "presets\client-tcp443.json"; rank = 5 },
+    @{ id = "tcp";    name = "reality-tcp";    config = "presets\client-tcp.json";    rank = 10 },
+    @{ id = "cf";     name = "vless-ws-cf";    config = "presets\client-cf.json";     rank = 40 }
   )
   if (Test-Path $Manifest) {
     try {
@@ -98,23 +108,64 @@ function Test-TcpMs($addr, $port, $try = 3) {
   $best
 }
 
-function Test-Health($httpPort) {
+function Test-Health([int]$httpPort) {
   foreach ($u in @($ProbeUrl, $ProbeUrl2)) {
-    $out = & curl.exe -s --ssl-no-revoke -o NUL -w "%{http_code} %{time_total}" -m ([string]([Math]::Max($FailTT, 2) + 4)) -x "http://127.0.0.1:$httpPort" $u 2>$null
-    if ($LASTEXITCODE -eq 0 -and $out) {
-      $p = "$out".Trim().Split(" ")
-      if ($p.Count -ge 2 -and ($p[0] -eq "204" -or $p[0] -eq "200")) { return [double]$p[1] }
+    $out = & curl.exe -q -s --ssl-revoke-best-effort --noproxy "localhost.invalid" -o NUL -w "%{http_code} %{time_total}" -m ([string]$FailTT) -x "http://127.0.0.1:$httpPort" $u 2>$null
+    if ($LASTEXITCODE -eq 0 -and "$out" -match '^(200|204|401|403|404|405|429) ([0-9.]+)$') {
+      $t = [double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)
+      if ($t -le $FailTT) { return $t }
     }
   }
   return $null
 }
 
+function Test-Alternate($node) {
+  # Prove a candidate on its own temporary loopback port, both destinations, before touching the live core.
+  $probe = $null
+  try {
+    $path = Resolve-Conf $node.config
+    if (-not $path) { return $false }
+    $config = Get-Content $path -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $http = $config.inbounds | Where-Object { $_.protocol -eq "http" } | Select-Object -First 1
+    if (-not $http) { return $false }
+    $sock = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try { $sock.Start(); $temporaryPort = $sock.LocalEndpoint.Port } finally { $sock.Stop() }
+    $http.listen = "127.0.0.1"
+    $http.port = $temporaryPort
+    $config.inbounds = @($http)
+    $config.log = [pscustomobject]@{ loglevel = "none"; access = "none"; error = "none" }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.WorkingDirectory = $Root
+    $psi.Arguments = "run -c stdin:"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.CreateNoWindow = $true
+    $probe = [Diagnostics.Process]::Start($psi)
+    $raw = [Text.Encoding]::UTF8.GetBytes(($config | ConvertTo-Json -Depth 50 -Compress))
+    $probe.StandardInput.BaseStream.Write($raw, 0, $raw.Length)
+    $probe.StandardInput.Close()
+    Start-Sleep -Milliseconds 800
+    if ($probe.HasExited) { return $false }
+    $a = Test-Health $temporaryPort
+    if ($null -eq $a -or $probe.HasExited) { return $false }
+    $b = & curl.exe -q -s --ssl-revoke-best-effort --noproxy "localhost.invalid" -o NUL -w "%{http_code} %{time_total}" -m ([string]$FailTT) -x "http://127.0.0.1:$temporaryPort" $ProbeUrl2 2>$null
+    if ($LASTEXITCODE -ne 0 -or "$b" -notmatch '^(200|204|401|403|404|405|429) ([0-9.]+)$') { return $false }
+    $t = [double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)
+    return ($t -le $FailTT -and -not $probe.HasExited)
+  } catch { Log ("备用探测异常 " + $node.id); return $false }
+  finally {
+    if ($probe) { if (-not $probe.HasExited) { $probe.Kill(); [void]$probe.WaitForExit(2000) }; $probe.Dispose() }
+  }
+}
+
 function Get-CurrentId($nodes) {
-  $p = Get-CimInstance Win32_Process -Filter "Name='xray.exe'" | Select-Object -First 1
-  if (-not $p -or -not $p.CommandLine) { return $null }
-  foreach ($n in $nodes) {
-    $leaf = Split-Path $n.config -Leaf
-    if ($p.CommandLine -match [regex]::Escape($leaf)) { return $n.id }
+  $procs = Get-CimInstance Win32_Process -Filter "Name='xray.exe'" | Where-Object { $_.ExecutablePath -eq $Exe -and $_.CommandLine }
+  foreach ($p in $procs) {
+    foreach ($n in $nodes) {
+      $leaf = Split-Path $n.config -Leaf
+      if ($p.CommandLine -match ('([\\/]|^)' + [regex]::Escape($leaf) + '(["\s]|$)')) { return $n.id }
+    }
   }
   return $null
 }
@@ -128,7 +179,7 @@ function Get-CurrentConf($nodes) {
 
 function Stop-Mine {
   Get-CimInstance Win32_Process -Filter "Name='xray.exe'" |
-    Where-Object { $_.CommandLine -match 'client-(tcp|cf)\.json' } |
+    Where-Object { $_.ExecutablePath -eq $Exe -and $_.CommandLine -match 'client-(tcp443|tcp|cf)\.json' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 600
 }
@@ -136,13 +187,16 @@ function Stop-Mine {
 function Start-Node($node) {
   $conf = Get-NodeConf $node.config
   if (-not $conf) { Log "缺少配置 $($node.config)"; return $false }
+  $busy = Get-NetTCPConnection -State Listen -LocalPort $conf.http -ErrorAction SilentlyContinue
+  if ($busy -and -not (Get-CurrentId (Get-Nodes))) { Log "端口 $($conf.http) 已被其他程序占用，跳过"; return $false }
   Stop-Mine
-  Start-Process -FilePath $Exe -ArgumentList "run", "-c", "`"$($conf.path)`"" -WindowStyle Hidden `
-    -RedirectStandardError (Join-Path $Root "run.log") | Out-Null
+  $child = Start-Process -PassThru -FilePath $Exe -ArgumentList "run", "-c", "`"$($conf.path)`"" -WindowStyle Hidden `
+    -RedirectStandardError (Join-Path $Root "run.log")
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 400
+    if (-not $child -or $child.HasExited) { return $false }
     $c = New-Object Net.Sockets.TcpClient
-    try { $c.Connect("127.0.0.1", $conf.http); $c.Close(); Enable-SysProxy $conf.http; return $true } catch {}
+    try { $c.Connect("127.0.0.1", $conf.http); $c.Close(); Enable-SysProxy $conf.http; return $true } catch {} finally { $c.Dispose() }
   }
   return $false
 }
@@ -204,7 +258,7 @@ function Show-Status {
     $ms = Test-TcpMs $c.address $c.port
     $eg = "—"
     if ($cur -eq $n.id) {
-      $ip = & curl.exe -s --ssl-no-revoke -m 8 -x "http://127.0.0.1:$($c.http)" https://api.ipify.org 2>$null
+      $ip = & curl.exe -s --ssl-revoke-best-effort -m 8 -x "http://127.0.0.1:$($c.http)" https://api.ipify.org 2>$null
       if ($ip) { $eg = "$ip" }
     }
     "{0,-16} {1,-24} {2,8} {3,10}" -f $n.name, "$($c.address):$($c.port)", $(if ($ms) { "$ms ms" } else { "超时" }), $eg
@@ -215,53 +269,74 @@ function Tick {
   $nodes = Get-Nodes
   $st = Read-State
   $pin = Get-Pin
-  if ($pin) { Log "已锁定 $pin，跳过自动切换"; return }
-
   $cur = Get-CurrentId $nodes
   if (-not $cur) {
-    $fb = $nodes | Where-Object { $_.id -eq "cf" } | Select-Object -First 1
-    if (-not $fb) { $fb = $nodes | Sort-Object rank | Select-Object -First 1 }
-    Log "内核不在运行，拉起后备节点 $($fb.name)"; Start-Node $fb | Out-Null; return
+    $target = $null
+    if ($pin) { $target = $nodes | Where-Object { $_.id -eq $pin } | Select-Object -First 1 }
+    if (-not $target) { $target = $nodes | Where-Object { $_.id -eq "cf" } | Select-Object -First 1 }
+    if (-not $target) { $target = $nodes | Sort-Object rank | Select-Object -First 1 }
+    Log "内核不在运行，拉起节点 $($target.name)"; Start-Node $target | Out-Null; return
   }
+  if ($pin) { return }
   $conf = Get-NodeConf ($nodes | Where-Object { $_.id -eq $cur } | Select-Object -First 1).config
 
   $tt = Test-Health $conf.http
-  $st.lastTT = $tt; Save-State $st
-  if ($null -ne $tt -and $tt -le $FailTT) {
-    if ($st.fail -gt 0) { Log ("恢复：{0} 可用 {1:N2}s" -f $cur, $tt) }
+  if ($null -eq $tt) {
+    Start-Sleep -Seconds 3
+    $tt = Test-Health $conf.http
+  }
+  $st.lastTT = $tt
+  if ($null -ne $tt) {
+    if ($st.fail -gt 0) { Log "原线路恢复 $cur" }
     $st.fail = 0; Save-State $st; return
   }
-  $st.fail = [int]$st.fail + 1
-  Log ("不健康 {0}（{1}，连续 {2} 次）" -f $cur, $(if ($null -eq $tt) { "超时" } else { "{0:N2}s" -f $tt }), $st.fail)
-  if ($st.fail -eq 1) {
-    Start-Sleep -Seconds 5
-    $tt2 = Test-Health $conf.http
-    if ($null -ne $tt2 -and $tt2 -le $FailTT) {
-      $st.fail = 0; Save-State $st; Log ("二次探测恢复 {0:N2}s，不切换" -f $tt2); return
-    }
-    $st.fail = 2; Log ("二次探测仍不健康（{0}）" -f $(if ($null -eq $tt2) { "超时" } else { "{0:N2}s" -f $tt2 }))
-  }
-  if (((Get-Date).ToUniversalTime() - [datetime]::UnixEpoch).TotalSeconds - [double]$st.lastSwitch -lt 120) {
-    Log "冷却中（距上次切换不足 120s）"; return
-  }
+  $st.fail = [int]$st.fail + 1; Save-State $st
+  Log "两个目标均无响应 $cur 第 $($st.fail) 轮"
+  if ($st.fail -lt 2) { return }
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  if ($now - [double]$st.lastSwitch -lt $CooldownSec) { Log "冷却中（距上次切换不足 $CooldownSec s）"; return }
+  $st.lastSwitch = $now; Save-State $st
   foreach ($n in ($nodes | Where-Object { $_.id -ne $cur } | Sort-Object rank)) {
-    Log ("尝试切换到 {0}" -f $n.name)
-    if (-not (Start-Node $n)) { Log ("  {0} 起核失败" -f $n.name); continue }
-    Start-Sleep -Seconds 2
-    $c2 = Get-NodeConf $n.config
-    $t2 = Test-Health $c2.http
-    if ($null -ne $t2 -and $t2 -le $FailTT) {
-      $st.fail = 0
-      $st.lastSwitch = ((Get-Date).ToUniversalTime() - [datetime]::UnixEpoch).TotalSeconds
-      Save-State $st
-      Log ("已切换到 {0}，{1:N2}s" -f $n.name, $t2)
-      return
+    if (-not (Test-Alternate $n)) { Log "备用 $($n.id) 独立端口探测未通过，未动主进程"; continue }
+    if ((Get-Pin) -or (Get-CurrentId $nodes) -ne $cur) { return }
+    $again = Test-Health $conf.http
+    if ($null -ne $again) {
+      $st.fail = 0; $st.lastTT = $again; Save-State $st
+      Log "切换前原线路已恢复，保留连接"; return
     }
-    Log ("  {0} 探测失败" -f $n.name)
+    if ((Get-Pin) -or (Get-CurrentId $nodes) -ne $cur) { return }
+    Log "备用 $($n.id) 两项均通过，原线路仍无响应，开始切换"
+    if (Start-Node $n) {
+      Start-Sleep -Seconds 1
+      $c2 = Get-NodeConf $n.config
+      $newTT = Test-Health $c2.http
+      if ($null -ne $newTT) {
+        $st.lastSwitch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $st.lastTT = $newTT; $st.fail = 0; Save-State $st
+        Log ("已切换到 {0}，{1:N2}s" -f $n.name, $newTT); return
+      }
+    }
+    Log "正式监听失败，恢复 $cur"
+    Start-Node (($nodes | Where-Object { $_.id -eq $cur }) | Select-Object -First 1) | Out-Null
+    return
   }
-  Log "所有候选均失败，保持原节点"
-  $st.lastSwitch = ((Get-Date).ToUniversalTime() - [datetime]::UnixEpoch).TotalSeconds
-  Save-State $st
+  Log "没有通过验证的备用线路，保留原进程"
+}
+
+function Start-SkydiveRelay {
+  # Only when the user has applied the voice-network hosts block (voice-setup.ps1).
+  $relay = Join-Path $Root "skydive-relay.json"
+  if (-not (Test-Path -LiteralPath $relay)) { $relay = Join-Path $PSScriptRoot "skydive-relay.json" }
+  if (-not (Test-Path -LiteralPath $relay)) { return }
+  $hf = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+  try { if (-not ([IO.File]::ReadAllText($hf).Contains($HostsMarker))) { return } } catch { return }
+  $running = Get-CimInstance Win32_Process -Filter "Name='xray.exe'" | Where-Object {
+    $_.ExecutablePath -eq $Exe -and $_.CommandLine -like "*$relay*"
+  }
+  if ($running) { return }
+  $worker = Start-Process -FilePath $Exe -WorkingDirectory $Root -WindowStyle Hidden -ArgumentList ('run -c "{0}"' -f $relay) -PassThru
+  Start-Sleep -Milliseconds 550
+  if (-not $worker -or $worker.HasExited) { Log "Skydive relay start failed" } else { Log "Skydive relay started" }
 }
 
 if ($Status) { Show-Status; return }
@@ -289,8 +364,12 @@ if ($Watch) {
   $created = $false
   $mutex = New-Object System.Threading.Mutex($false, 'Local\XaryAutoSwitchWatch', [ref]$created)
   if (-not $created) { Log "已有守护实例在运行，本实例退出"; return }
-  Log ("守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval, $FailTT)
-  while ($true) { try { Tick } catch { Log ("异常: " + $_.Exception.Message) }; Start-Sleep -Seconds $Interval }
+  Log ("GPT 守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval, $FailTT)
+  while ($true) {
+    try { Start-SkydiveRelay } catch { Log ("Skydive relay check failed: " + $_.Exception.Message) }
+    try { Tick } catch { Log ("异常: " + $_.Exception.Message) }
+    Start-Sleep -Seconds $Interval
+  }
 }
 if ($Once) { Tick; return }
 Show-Status

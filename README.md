@@ -58,6 +58,7 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Latency | TCP handshake ×3 per node, cached 20 s | same probe, `-Status` |
 | Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
+| Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
 | Binaries in git | no — Release asset | no — Release asset |
 
 ## Quick start
@@ -112,15 +113,18 @@ and does not modify ChatGPT. State machine, limits and the one measured session:
 ```
 Xary\
 ├─ app\xray.exe                 core
-├─ presets\client-tcp.json      two example configs the switcher rotates between
-├─ presets\client-cf.json       (REALITY/TCP and VLESS/WS — placeholders, replace them)
+├─ presets\client-tcp443.json   REALITY/TCP on 443 — first candidate since 1.7.0
+├─ presets\client-tcp.json      REALITY/TCP on 2053
+├─ presets\client-cf.json       VLESS/WS behind Cloudflare Tunnel
 ├─ rules\rules.yaml             the table, human-readable
 ├─ scripts\生成配置.bat          first run: create node.json, then build config.json
 ├─ scripts\1-连接.bat            start core + system proxy on
 ├─ scripts\2-断开.bat            proxy off, keep core
 ├─ scripts\3-关闭节点.bat        kill core + proxy off
-├─ scripts\5-自动切换.bat        health-check loop, switches node on sustained failure
+├─ scripts\5-自动切换.bat        ChatGPT-first failover loop, swaps after two lost rounds
 ├─ scripts\6-节点状态.bat        node table: TCP latency + current exit IP
+├─ scripts\启用语音网络.cmd       voice network: PKI rule, relay, hosts, verification
+├─ scripts\还原语音网络.cmd      undo both halves in the safe order
 └─ v2rayN\v2rayN.exe            optional GUI
 ```
 
@@ -165,11 +169,11 @@ stateDiagram-v2
 | | macOS panel | Windows `auto-switch.ps1` |
 |---|---|---|
 | Probe interval | 15 s (`AUTO_INTERVAL`) | 60 s (`-Interval`) |
-| Health check | 3 targets in parallel; 2 must answer, or 1 in ≤ 2.5 s | one `generate_204` through the proxy, threshold 8 s (`-FailTT`) |
-| Unhealthy threshold | 3 consecutive rounds (`AUTO_FAIL_N`) | 2 consecutive probes |
-| Switch cooldown | 120 s | 120 s |
-| Candidate order | `_rank()`: ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `rank` in `auto-nodes.json` |
-| Candidate verification | 2 rounds, 1.6 s apart; two failed verifications blacklist the node for 10 min | re-probe before keeping |
+| Health check | 3 targets in parallel; 2 must answer, or 1 in ≤ 2.5 s | ChatGPT through the proxy: `chatgpt.com/robots.txt`, then `codex-cloud-backend.chatgpt.com/`; a round is lost only when both are silent, threshold 8 s (`-FailTT`) |
+| Unhealthy threshold | 3 consecutive rounds (`AUTO_FAIL_N`) | 2 consecutive rounds |
+| Switch cooldown | 120 s | 180 s |
+| Candidate order | `_rank()`: ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `rank` in `auto-nodes.json`: tcp443 → tcp → cf |
+| Candidate verification | 2 rounds, 1.6 s apart; two failed verifications blacklist the node for 10 min | candidate runs alone on a temporary loopback port and must pass both probe targets; current line re-probed right before the swap; new line re-probed after |
 | Manual pick | sets `pinned: true` in `node.json` | `-Pin cf` / `-Unpin` |
 | Pinned node | still probed and logged; **never auto-unpinned, never switched away** | `-Watch` skips while pinned |
 | Dead-protocol skip | `settings.skip_hysteria`: hy2 dropped from candidates | `rank` in `auto-nodes.json` |
@@ -200,6 +204,20 @@ debuggable sentence in networking:
 Per-node handshake latency is measured the same way (TCP connect ×3, best of three, cached 20 s)
 and shown as a badge next to each node — green under 450 ms, amber under 750 ms, red above.
 hysteria2 shows `UDP`, because a TCP probe against a QUIC endpoint is a lie.
+
+## Voice network on Windows
+
+The ChatGPT desktop app opens plain HTTPS to `chatgpt.com` and `ab.chatgpt.com` for its realtime
+voice network, and Windows checks certificate status at `c.pki.goog` / `i.pki.goog` before trusting
+a new certificate. Behind this tunnel those names can resolve to addresses the app cannot reach.
+
+`启用语音网络.cmd` adds two routing rules (`full:c.pki.goog`, `full:i.pki.goog` → `proxy`) at the
+top of all three client presets, starts `skydive-relay.json` — four loopback listeners that
+forward the four names' TCP connections through Xary's local HTTP inbound — and writes four exact
+`hosts` entries. It is a TCP relay: **no TLS interception, no certificate replacement, no browser
+setting**. `还原语音网络.cmd` removes the `hosts` entries and stops the relay first, then removes
+the rules; run it before stopping Xary. `auto-switch.ps1 -Watch` keeps the relay alive while the
+hosts block is present. Details and limits: [docs/win-voice-network.md](docs/win-voice-network.md).
 
 ## The routing table
 
@@ -314,7 +332,8 @@ xary/
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
 │  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
-│  ├─ presets/       client-tcp.json · client-cf.json — candidates the switcher rotates through
+│  │                 voice-setup.ps1 · voice-pki.ps1 · voice-hosts.ps1 · skydive-relay.json · *.cmd
+│  ├─ presets/       client-tcp443.json · client-tcp.json · client-cf.json — candidates the switcher rotates through
 │  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
 │  └─ rules/         rules.yaml · rules.json   (policies/ for the v2rayN form)
 ├─ docs/
@@ -325,6 +344,7 @@ xary/
 │  ├─ ip-filtered.md
 │  ├─ desensitization.md
 │  ├─ chatgpt-env-sync.md
+│  ├─ win-voice-network.md
 │  └─ session-log.zh-CN.md
 └─ assets/           banner.png · panel.png · routing.png · gen_banner.py · gen_panel.py
 ```
@@ -366,6 +386,8 @@ that produced zero hits.
 - [ ] `brew install --cask` tap, and a signed + notarized `.app`
 - [x] macOS: user-session proxy env sync (`XaryProxySync`) so the ChatGPT desktop app started from its
       own icon uses the local proxy (`docs/chatgpt-env-sync.md`)
+- [x] Windows: ChatGPT-first failover, REALITY/TCP-443 candidate, and the voice-network loopback
+      relay (`docs/win-voice-network.md`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

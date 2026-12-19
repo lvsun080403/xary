@@ -2,6 +2,14 @@
   "rules": [
     {
       "type": "field",
+      "domain": [
+        "full:c.pki.goog",
+        "full:i.pki.goog"
+      ],
+      "outboundTag": "proxy"
+    },
+    {
+      "type": "field",
       "port": "443",
       "network": "udp",
       "outboundTag": "block"

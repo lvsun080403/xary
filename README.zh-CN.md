@@ -57,6 +57,7 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 | 延迟 | 每节点 TCP 握手 ×3，缓存 20 s | 同一套探测，`-Status` 直接看 |
 | 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 启动文件夹快捷方式 |
 | 登录环境同步 | `XaryProxySync` LaunchAgent：给 ChatGPT 桌面端注入代理变量（`docs/chatgpt-env-sync.md`） | — |
+| 语音网络（1.7.0） | — | 回环 HTTPS 转发 + 四条精确 `hosts` + 证书状态分流规则（`docs/win-voice-network.md`） |
 | 安装 | 拖进 `~/Applications`，清一次 quarantine | 解压即用，不写注册表 |
 
 ## 快速开始
@@ -112,15 +113,18 @@ system/rollback-sync.command      # 撤销服务并归档
 ```
 Xary\
 ├─ app\xray.exe                 内核
-├─ presets\client-tcp.json      自动切换的两个候选（REALITY/TCP 与 VLESS/WS，占位符待替换）
-├─ presets\client-cf.json
+├─ presets\client-tcp443.json   REALITY/TCP 443（1.7.0 起排第一的候选）
+├─ presets\client-tcp.json      REALITY/TCP 2053
+├─ presets\client-cf.json       VLESS/WS + Cloudflare Tunnel
 ├─ rules\rules.yaml             规则（可读版）
 ├─ scripts\生成配置.bat          第一次：生成 node.json，再合成 config.json
 ├─ scripts\1-连接.bat            起内核 + 开系统代理
 ├─ scripts\2-断开.bat            只关代理，保留进程
 ├─ scripts\3-关闭节点.bat        杀内核 + 关代理
-├─ scripts\5-自动切换.bat        健康检查循环，持续不健康才换节点
+├─ scripts\5-自动切换.bat        以 ChatGPT 为探针的自动切换，连输两轮才换
 ├─ scripts\6-节点状态.bat        节点表：TCP 延迟 + 当前出口 IP
+├─ scripts\启用语音网络.cmd       语音网络：证书规则、转发进程、hosts、验证
+├─ scripts\还原语音网络.cmd       按安全顺序撤销以上两半
 └─ v2rayN\v2rayN.exe            可选图形界面
 ```
 
@@ -179,11 +183,11 @@ stateDiagram-v2
 | | macOS 面板 | Windows `auto-switch.ps1` |
 |---|---|---|
 | 探测间隔 | 15 s（`AUTO_INTERVAL`） | 60 s（`-Interval`） |
-| 健康判定 | 三目标并行，2 个通，或 1 个 ≤ 2.5 s | 经代理打一次 `generate_204`，阈值 8 s（`-FailTT`） |
-| 不健康阈值 | 连续 3 轮（`AUTO_FAIL_N`） | 连续 2 次 |
-| 切换冷却 | 120 s | 120 s |
-| 候选顺序 | `_rank()`：ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `auto-nodes.json` 里的 `rank` |
-| 候选验证 | 两轮、间隔 1.6 s；连续两次验证失败拉黑 10 分钟 | 保留前复探一次 |
+| 健康判定 | 三目标并行，2 个通，或 1 个 ≤ 2.5 s | 经代理探 ChatGPT：`chatgpt.com/robots.txt`，再 `codex-cloud-backend.chatgpt.com/`；两个都沉默才算输一轮，阈值 8 s（`-FailTT`） |
+| 不健康阈值 | 连续 3 轮（`AUTO_FAIL_N`） | 连续 2 轮 |
+| 切换冷却 | 120 s | 180 s |
+| 候选顺序 | `_rank()`：ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `auto-nodes.json` 的 `rank`：tcp443 → tcp → cf |
+| 候选验证 | 两轮、间隔 1.6 s；连续两次验证失败拉黑 10 分钟 | 候选先在临时回环端口单独起内核、两个探测目标都过；切前复测当前线路，切后再测新线路 |
 | 手动指定 | 写 `node.json` 的 `pinned: true` | `-Pin cf` / `-Unpin` |
 | 锁定节点 | 照常探测、记日志；**永不自动解锁、永不切换** | `-Watch` 在锁定时跳过 |
 | 死协议跳过 | `settings.skip_hysteria`：候选剔除 hy2 | `auto-nodes.json` 的 `rank` |
@@ -223,6 +227,18 @@ Windows 侧用法：
 
 内核不在运行时，`auto-switch.ps1` 会先拉起 `cf`（Cloudflare 隧道）而不是 `tcp`——
 新布局里 WS 隧道在校园网/运营商环境下最稳。
+
+## Windows 语音网络（1.7.0）
+
+ChatGPT 桌面端的语音网络直连 `chatgpt.com` 和 `ab.chatgpt.com`；Windows 信任新证书前还要查
+`c.pki.goog` / `i.pki.goog` 的吊销状态。在代理环境里这些名字可能解析到桌面端到不了的地址。
+
+`启用语音网络.cmd` 在三份 client 预置配置的规则表第一位插入两条规则
+（`full:c.pki.goog`、`full:i.pki.goog` → `proxy`），启动 `skydive-relay.json` —— 四个回环监听、
+把这四个名字的 TCP 连接经 Xary 本机 HTTP 入站转出去 —— 再写入四条精确 `hosts`。它只做 TCP
+转发：**不解密 TLS、不替换证书、不改浏览器设置**。`还原语音网络.cmd` 先删 `hosts`、停转发，
+再撤规则，要在停掉 Xary 之前运行；`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会保持转发进程。
+细节与限制：[docs/win-voice-network.md](docs/win-voice-network.md)。
 
 ## 分流表
 <p align="center"><img src="assets/routing.png" alt="一次请求的三个出口" width="100%"></p>
@@ -291,6 +307,8 @@ Windows 侧用法：
 - [ ] 两端共用同一个 `auto-nodes.json` 结构
 - [ ] macOS 通用二进制（现在 `xray` 只有 arm64）
 - [ ] Homebrew cask + 签名公证
+- [x] Windows：以 ChatGPT 为探针的自动切换、REALITY/TCP 443 候选、语音网络回环转发
+      （`docs/win-voice-network.md`）
 - [ ] 延迟页改成最近 100 次探测的曲线，而不是一个数
 
 ## License

@@ -1,5 +1,57 @@
 # Changelog
 
+## 1.7.0 — 2026-12-19
+
+Windows: the ChatGPT desktop app's realtime voice path gets a loopback relay, auto-route probes
+ChatGPT itself and gains a REALITY/TCP-443 fallback. macOS side is unchanged.
+
+### Added
+- `win/scripts/skydive-relay.json` — six `dokodemo-door` inbounds on loopback
+  (`127.79.17.1:443` → `chatgpt.com`, `127.79.17.2:443` → `ab.chatgpt.com`, `127.79.17.3/.4`
+  `:80/:443` → `c.pki.goog` / `i.pki.goog`), one HTTP outbound to `127.0.0.1:10810`. Plain TCP
+  forwarding, no TLS interception, no certificate replacement.
+- `win/scripts/voice-hosts.ps1` — adds / removes two marked blocks in `hosts`
+  (`# Xary Voice PKI 20261219 begin`, `# Xary Skydive 20261219 begin`) for the four exact
+  names, with conflict + duplicate checks and a `hosts.bak-yyyy-MM-dd` backup; refuses to apply
+  while the loopback addresses are not owned by `xray.exe`.
+- `win/scripts/voice-pki.ps1` — inserts the rule
+  `{"type":"field","domain":["full:c.pki.goog","full:i.pki.goog"],"outboundTag":"proxy"}` at the
+  top of `presets/client-tcp443.json`, `client-tcp.json` and `client-cf.json`, preflights each
+  config with `xray run -test -c stdin:`, keeps `.bak-yyyy-MM-dd`, restarts the running primary
+  core, rolls back on failure; `-Undo` removes the exact rule.
+- `win/scripts/voice-setup.ps1` — starts the relay, installs the hosts block (elevates once),
+  verifies `chatgpt.com/robots.txt` and `ab.chatgpt.com/` through the loopback addresses with
+  `curl --resolve`; `-TestOnly`, `-Undo`.
+- `win/scripts/启用语音网络.cmd` / `还原语音网络.cmd` — GBK double-click entry points for the two
+  halves, in the safe order (undo removes hosts and stops the relay before touching the rules).
+- `win/presets/client-tcp443.json` — REALITY/TCP on port 443 as a hand-written preset.
+- `win/rules/rules.yaml` records the PKI rule as the first section; `win/rules/rules.json` carries
+  it as the first rule.
+- `docs/win-voice-network.md` — relay diagram, files, install / remove, auto-route interaction,
+  limits and the 2026-12-19 measurements (STUN 3/3, TCP 5/5, `robots.txt` 200, `ab` 403,
+  `/realtime/sd` 405, TLS pass).
+
+### Changed
+- `win/scripts/auto-switch.ps1` — the probe is now ChatGPT through the running core:
+  `https://chatgpt.com/robots.txt`, then `https://codex-cloud-backend.chatgpt.com/` (statuses
+  200/204/401/403/404/405/429 within `-FailTT`). One lost round is ignored; two consecutive lost
+  rounds open a 180 s cooldown after the last switch. Every alternate candidate is proven on its
+  own temporary loopback port (HTTP inbound only, two probe targets) before the live core is
+  touched; the current line is re-probed right before the swap and abandoned if it came back;
+  the new line is re-probed after the swap and the old node restored on failure. If the core is
+  not running a tick starts the pinned node, else `cf`, else the lowest rank. `-Watch` also
+  supervises `skydive-relay.json` while the voice hosts block is present.
+- `win/scripts/auto-nodes.json` / built-in defaults — three candidates by `rank`: `tcp443`
+  (REALITY/TCP 443, rank 5) → `tcp` (REALITY/TCP 2053, rank 10) → `cf` (VLESS/WS, rank 40).
+- `win/presets/client-tcp.json` and `client-cf.json` — PKI rule at the front of the routing table.
+- `win/README.md`, `win/scripts/README.md`, `README.md`, `README.zh-CN.md`,
+  `docs/session-log.zh-CN.md`.
+
+### Unchanged
+- macOS app, panel, `XaryProxySync`, LaunchAgents and runtime; `make-config.ps1`,
+  `switch-proxy.ps1`, `v2rayN/` and the `rules.json` sections below the PKI rule.
+- `ProxyOverride` stays a fixed list; node IPs are still not appended automatically.
+
 ## 1.6.0 — 2026-12-19
 
 macOS: new user-level `XaryProxySync` LaunchAgent so the original ChatGPT desktop app — which only
