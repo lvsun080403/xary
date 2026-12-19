@@ -152,7 +152,7 @@ ChatGPT 桌面端的语音网络会直连 `chatgpt.com` 和 `ab.chatgpt.com`。�
 `还原语音网络.cmd` 先删 `hosts` 块、停掉转发，再撤掉 PKI 规则——要在停止或卸载 Xary **之前**
 执行。`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会顺手把转发进程拉起来。
 
-手工执行与限制见 [`docs/win-voice-network.md`](../docs/win-voice-network.md)。
+手工执行与限制见 `docs/win-voice-network.md`（仓库 docs 目录与压缩包根目录下都有）。
 
 ---
 
