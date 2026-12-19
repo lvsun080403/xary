@@ -65,8 +65,7 @@ jobs:
           targets=$(ls *.md docs/*.md mac/README.md win/README.md mac/runtime/README.md \
                        mac/runtime/*.example.json win/scripts/*.ps1 mac/source/*.py 2>/dev/null || true)
           bad=$(grep -hoE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' $targets \
-                # 127.0.0.0/8 is the loopback block; the Windows voice relay uses 127.79.17.x aliases.
-      | grep -vE '^(203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|127\.([0-9]{1,3}\.){2}[0-9]{1,3}$|0\.0\.0\.0$|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)' \
+                | grep -vE '^(203\.0\.113\.|198\.51\.100\.|192\.0\.2\.|127\.([0-9]{1,3}\.){2}[0-9]{1,3}$|0\.0\.0\.0$|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)' \
                 | sort -u || true)
           if [ -n "$bad" ]; then echo "non-reserved IPv4 literals in prose:"; echo "$bad"; exit 1; fi
           echo "prose only uses reserved example addresses"
