@@ -115,3 +115,26 @@ here use `127.0.0.1:10810`, so their SHA-256 pins are repository-specific.
 failure signatures in local logs and never echoes the matching lines, host IDs, proxy
 credentials or conversation content. `sync-setup.ps1 -TestOnly` operates on an in-memory
 sample string and never reads or writes the real `hosts` file.
+
+## macOS relay and unified Windows setup (2.0.0)
+
+The optional macOS relay under `mac/system/relay/` ships source and documentation only in git;
+its locally ad-hoc-signed binaries are included in the macOS Release asset (not notarized).
+Its rules mention public service names (`chatgpt.com`, `ab.chatgpt.com`, `c.pki.goog`,
+`i.pki.goog`, the two Codex backend names) and loopback addresses only. No certificate private
+key, account cookie, chat text or remote endpoint is part of the component. It does not install a
+root certificate or decrypt payloads.
+
+The 2.0.0 Windows bundle is the upstream sanitized tree: real server addresses use
+`203.0.113.10`/`203.0.113.11`, the WS edge and preferred DNS records use
+`198.51.100.20`/`198.51.100.21`, the node domain is `sub.example.com`, UUIDs are all-zero
+placeholders and keys/passwords are explicit placeholders. The sanitized `deploy.json` is not
+installable: its raw-file digest is intentional review metadata, not a deployment credential.
+`win/scripts/deploy.json` and `win/presets/durable-relay.json` are marked binary in
+`.gitattributes` (`-text`) because their exact raw bytes and CRLF endings are covered by those
+pins. Scripts that print only status, hashes or counts are preferred over copying raw logs.
+
+The complete private packages, full `win/v2rayN` runtime state/logs if any, `auto-pin.json` and
+generated node files are not committed. Before publishing a rebuilt package, run the reserved-IP,
+UUID, hostname and username greps above against the intended Release staging tree, and confirm
+that no full/private sibling archive is attached.

@@ -10,3 +10,6 @@
 *.zip binary
 *.app binary
 *.exe binary
+# Byte-exact payloads: the Windows setup manifest and trusted watchdog hashes cover these raw files.
+win/scripts/deploy.json -text
+win/presets/durable-relay.json -text

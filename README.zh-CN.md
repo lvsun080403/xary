@@ -17,7 +17,7 @@
 **Xary 把「内核、外壳、分流表」拆成三件互不绑定的东西。**
 
 同一份节点描述、同一张按归属地判断的分流表、同一组本地端口（socks5 `10809` / http `10810`），
-macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` 加三个 `.ps1`。
+macOS 用原生 AppKit 外壳带一块本地面板，Windows 用一个 PowerShell 5.1 统一部署入口。
 换系统不用重新学一套配置，改一条规则不用重装整个客户端。
 
 - 没有账号，没有订阅链接，没有遥测，仓库里没有任何一个可用节点。
@@ -47,20 +47,22 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 
 | | macOS | Windows |
 |---|---|---|
-| 外壳 | Swift/AppKit 应用 + 菜单栏项 + WKWebView 面板 | `.bat` 启动器 + PowerShell 助手 |
+| 外壳 | Swift/AppKit 应用 + 菜单栏项 + WKWebView 面板；可选 ChatGPT Relay（2.0.0） | 便携 PowerShell 5.1 统一部署 + `.cmd`/`.bat` 入口 |
 | 控制面 | 本地面板 `http://127.0.0.1:2080` | 同一个面板（由包内 runtime 提供） |
 | 内核 | Xray 26.11.9（arm64） | Xray 26.11.9（x64） |
-| 附带 GUI | — | v2rayN 7.25.6（含 Xray / sing-box / mihomo 三内核） |
-| 节点 | `runtime/node.json`、`nodes.json` | `scripts/node.json`、`scripts/auto-nodes.json` |
+| 附带 GUI | — | 仅维护者私有完整构建附带可选 v2rayN 7.25.6；公开模板只带固定版本的 Xray 内核 |
+| 节点 | `runtime/node.json`、`nodes.json` | `win/scripts/node.example.json` → 你本地的 `node.json` |
 | 分流 | `runtime/routing-source.json` → 生成 `config.json` | `rules/rules.yaml` + `rules.json` |
 | 自动选路 | 面板内 `auto_route_tick()`，15 s 一轮 | `scripts/auto-switch.ps1`，60 s 一轮 |
 | 延迟 | 每节点 TCP 握手 ×3，缓存 20 s | 同一套探测，`-Status` 直接看 |
-| 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 启动文件夹快捷方式 |
+| 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 仅统一部署创建启动文件夹快捷方式 |
 | 登录环境同步 | `XaryProxySync` LaunchAgent：给 ChatGPT 桌面端注入代理变量（`docs/chatgpt-env-sync.md`） | — |
+| 本机 ChatGPT Relay（2.0.0） | 可选、本地签名的 Apple silicon 中继，只把 `chatgpt.com:443` 引到回环；独立的暂停/恢复/卸载流程（`docs/xary-relay.md`） | — |
 | 语音网络（1.7.0） | — | 回环 HTTPS 转发 + 四条精确 `hosts` + 证书状态分流规则（`docs/win-voice-network.md`） |
 | Codex 中继（1.9.0） | 只读重连诊断 `mac/Mac-Codex-check.sh` | 守护看管的两个回环转发，对应 Codex 的两个后端域名（`docs/codex-relay.md`） |
-| 服务器侧 BBR（1.8.0） | 可选，Linux 专用 —— `mac/system/linux/`（`docs/network-2026-12-19.zh-CN.md`） | 同左 |
-| 安装 | 拖进 `~/Applications`，清一次 quarantine | 解压即用，不写注册表 |
+| 统一 Windows 部署（2.0.0） | — | 一个计划/检查/状态/还原流程，管理六份配置、四种内核角色、九个回环监听（`docs/win-unified-setup.md`） |
+| 服务器侧 BBR（1.8.0） | 可选，仅 Linux —— `mac/system/linux/` 回滚套件（`docs/network-2026-12-19.zh-CN.md`） | 同左 |
+| 安装（2.0.0） | 拖进 `~/Applications`，清一次 quarantine；中继另走授权安装 | 解压到固定文件夹，统一入口；无需 MSI、服务、TUN 或管理员常驻 |
 
 ## 快速开始
 
@@ -112,29 +114,79 @@ system/rollback-sync.command      # 撤销服务并归档
 
 ### Windows
 
-```
-Xary\
-├─ app\xray.exe                 内核
-├─ presets\client-tcp443.json   REALITY/TCP 443（1.7.0 起排第一的候选）
-├─ presets\client-tcp.json      REALITY/TCP 2053
-├─ presets\client-cf.json       VLESS/WS + Cloudflare Tunnel
-├─ rules\rules.yaml             规则（可读版）
-├─ scripts\生成配置.bat          第一次：生成 node.json，再合成 config.json
-├─ scripts\1-连接.bat            起内核 + 开系统代理
-├─ scripts\2-断开.bat            只关代理，保留进程
-├─ scripts\3-关闭节点.bat        杀内核 + 关代理
-├─ scripts\5-自动切换.bat        以 ChatGPT 为探针的自动切换，连输两轮才换
-├─ scripts\6-节点状态.bat        节点表：TCP 延迟 + 当前出口 IP
-├─ scripts\启用语音网络.cmd       语音网络：证书规则、转发进程、hosts、验证
-├─ scripts\还原语音网络.cmd       按安全顺序撤销以上两半
-├─ scripts\启用同步转发.cmd       Codex 执行器转发：启动、写入一条带标记的 hosts、验证
-├─ scripts\还原同步转发.cmd       只删这一条映射并停止执行器转发
-└─ v2rayN\v2rayN.exe            可选图形界面
+2.0.0 起 Windows 包是扁平目录，解压后整体保留，不要只拷某一个脚本。四个根目录入口：
+
+```text
+Xary-win\
+├─ 一键部署.cmd       校验、写入部署记录、启动内核/中继、检查端口、再开系统代理
+├─ 部署前检查.cmd     只读预检：原始文件哈希、xray -test、运行角色、端口与 hosts
+├─ 连接检查.cmd       只读状态：系统代理、出口 IP/Cloudflare 节点、节点健康
+├─ 一键还原.cmd       只撤销本次统一部署创建的内容，保留无关设置
+├─ xary-setup.ps1     实现主体；xary-hosts.ps1 是提权写入标记 hosts 的助手
+├─ auto-switch.ps1    守护：自动选路 + 按精确映射/端口/哈希看管回环转发
+├─ client-tcp443.json · client-tcp.json · client-cf.json
+├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
+├─ geoip.dat · geosite.dat      固定版本的规则数据
+├─ v2rayN\bin\xray\xray.exe     固定版本的内核（不含 GUI）
+├─ rules\ · deploy.json · docs\ · LICENSE · CHANGELOG.md · VERSION
 ```
 
-双击 `生成配置.bat` → 记事本里填 `node.json` → 再双击一次 → 看到 `Configuration OK.` →
-双击 `1-连接.bat`。`3-关闭节点.bat` 用 `taskkill /f /im xray.exe`，所以**只用一个前端**：
-`v2rayN` 和 `1-连接.bat` 都会写 `HKCU\...\Internet Settings`，同时开会互相覆盖，表现为「连上了但网页打不开」。
+**公开 Release 是去敏审阅包，不是可直接安装的成品。** Windows 的 `deploy.json` 写明
+`installable: false`，`xary-setup.ps1` 还钉住清单原始字节的摘要，因此会明确拒绝部署。要自用，
+请在自己的私有完整构建里填入节点凭据、重新生成清单和钉值；**不要把完整包上传**。
+
+公开的 Windows 压缩包保留审阅布局所需的脚本、固定版本内核与规则数据；可选的 v2rayN GUI、GUI 运行状态和过时的 `app/` 副本不随包发布，能直接安装的仍只有维护者私有完整构建。
+
+自用完整包首次部署：退出别的代理前端，只选一个入口，先双击 `部署前检查.cmd`，再双击
+`一键部署.cmd`（在 UAC 中允许它写带标记的 `hosts`）。还原用 `一键还原.cmd`。旧的语音、同步转发
+入口保留为兼容别名，不能绕过统一计划。部署计划先写入
+`%APPDATA%\dsh-proxy\xary-unified-30b.json`：清单拒绝未知或手改文件，失败时恢复记录的旧状态，
+还原只处理它管理的对象。细节、测试边界见 [`docs/win-unified-setup.md`](docs/win-unified-setup.md)。
+
+## Windows 统一部署（2.0.0）
+
+一个 PowerShell 5.1 入口替代零散启动脚本，仍然不需要安装器、常驻服务、TUN 或 .NET：
+包内 `xray.exe`、系统 `curl.exe` 与 CIM 足够。首次部署先验证六份配置（主路由三份、回环转发三份），
+再启动系统代理、语音、Codex 后台与执行器角色；九个本地监听各自核对归属进程。代理绕过项包含
+回环、局域网、节点地址与必要服务域；hosts 只增删独特标记行并先备份；既有未知项、冲突映射或
+未经授权的更改会被拒绝，不会静默覆盖。守护通过命名互斥量保证单实例，不杀无关内核进程。
+
+公开包中的 `deploy.json` 是 `installable: false`，所以哈希/引擎/权限/映射/端口静态检查可以通过，
+真正写入会被明确拒绝。上游报告验证了预检、状态、隔离升级、重复部署、pin 保留、回滚、UAC 拒绝与
+映射冲突等路径；它没有代替你的实机重启、真实登录或正文速度验收。完整说明、角色矩阵和限制：
+[`docs/win-unified-setup.md`](docs/win-unified-setup.md)。
+
+## macOS 本机 ChatGPT 中继（2.0.0，可选）
+
+有的桌面端不读系统代理。`XaryProxySync` 解决环境变量；新增的可选 **Xary ChatGPT Relay 1.0.0**
+解决仍直连本机的 `chatgpt.com:443`：用临时的分域 DNS 回答只把主域名引到回环，再以普通 TCP
+转给本机 Xary HTTP 入站，由你的规则决定真实出口。子域名仍走正常 DNS；**不解密 TLS、不安装或
+替换证书、不抓包、不改 hosts**，应用原来的公钥证书验证不变。
+
+中继组件在 [`mac/system/relay/`](mac/system/relay/README.md)，macOS 附件只面向 Apple silicon、
+macOS 14+。C 工作进程降权，小型 Objective-C 管理进程负责激活期间的分域解析；二进制本地 ad-hoc
+签名、未公证，是需管理员明确授权的可选件。先读 [`docs/xary-relay.md`](docs/xary-relay.md)。
+
+```bash
+cd ~/Downloads/Xary-mac-2.0.0/system/relay
+shasum -a 256 -c relay-manifest.txt
+./01-Install.command     # 按提示授权；安装系统 LaunchDaemon
+./02-Check.command       # 只读：内核、系统代理、分域解析、中继状态
+./03-Pause.command       # 暂时恢复普通 DNS
+./04-Resume.command      # 恢复中继
+./05-Uninstall.command   # 停止并移除中继；只删 zip 不会卸载
+```
+
+**范围与证据。** 中继激活时，全机通过系统解析器访问 `chatgpt.com` 的程序都会受这个临时答案影响；
+它依赖 Xary 核心与系统 HTTP/HTTPS 代理在运行，缺任一项会明确进入非活动状态。上游完整包在
+macOS 27.3 做过功能与隐私边界检查；这不是受控速度基准，也不能证明远程会话正文或模型速度已修复。
+状态表与限制见 [`docs/xary-relay.md`](docs/xary-relay.md)。
+
+## 配套项目：`dot-codex-local`
+
+独立的 [`dot-codex-local`](https://github.com/lvsun080403/dot-codex-local) 技能让笔记本上的 AI
+代理把用户明确授权、已经写好的指令交给自控 Windows 主机上的官方 Codex 桌面 CLI。它不改账号、
+代理或锁屏状态，本地保存回执，队列状态存疑时拒绝猜测重发。
 
 机器换了地址——VPS 迁移、重装系统、拿到新的 `/29`？[docs/rotate-ip.md](docs/rotate-ip.md)
 
@@ -366,6 +418,9 @@ Google 首页，维持 REALITY 2053（新连接 1.53 s，443 为 2.27 s）。未
       （`docs/win-voice-network.md`）
 - [x] 服务器侧 BBR：交替 A/B 实测数据与回滚套件（`mac/system/linux/`、`docs/network-2026-12-19.zh-CN.md`）
 - [x] Windows：守护看管的 Codex 后端回环转发 + macOS 只读重连诊断（`docs/codex-relay.md`、`mac/Mac-Codex-check.sh`）
+- [x] macOS：可选本机 ChatGPT Relay，分域 DNS → 回环 TCP → 本机 Xary，无需安装证书（`docs/xary-relay.md`）
+- [x] Windows：统一部署/预检/状态/还原，六份配置与九个本机监听的计划式管理（`docs/win-unified-setup.md`）
+- [x] 配套 `dot-codex-local`：从其他设备向官方 Windows Codex 队列发送授权指令并查询回执
 - [ ] 延迟页改成最近 100 次探测的曲线，而不是一个数
 
 ## License

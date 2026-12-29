@@ -1,9 +1,7 @@
 @echo off
 setlocal
-cd /d "%~dp0"
-set "ROOT=%~dp0"
-if exist "%ROOT%..\app\xray.exe" set "ROOT=%~dp0..\"
-
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%auto-switch.ps1" -Status
-echo.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\win\xary-setup.ps1" -Mode Status
+set "rc=%errorlevel%"
+if not "%rc%"=="0" echo Xary operation failed. See details above.
 pause
+exit /b %rc%

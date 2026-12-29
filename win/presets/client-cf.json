@@ -4,48 +4,22 @@
   },
   "inbounds": [
     {
-      "tag": "socks",
       "listen": "127.0.0.1",
       "port": 10809,
-      "protocol": "socks",
-      "settings": {
-        "udp": true,
-        "auth": "noauth"
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls"
-        ]
-      }
-    },
-    {
-      "tag": "http",
-      "listen": "127.0.0.1",
-      "port": 10810,
-      "protocol": "http",
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls"
-        ]
-      }
+      "protocol": "http"
     }
   ],
   "outbounds": [
     {
-      "tag": "proxy",
       "protocol": "vless",
       "settings": {
         "vnext": [
           {
-            "address": "198.51.100.20",
+            "address": "example.com",
             "port": 443,
             "users": [
               {
-                "id": "00000000-0000-4000-8000-000000000000",
+                "id": "<UUID>",
                 "encryption": "none"
               }
             ]
@@ -56,22 +30,21 @@
         "network": "ws",
         "security": "tls",
         "tlsSettings": {
-          "serverName": "sub.example.com",
+          "serverName": "example.com",
           "fingerprint": "chrome"
         },
         "wsSettings": {
           "path": "/ws",
-          "host": "sub.example.com"
+          "headers": {
+            "Host": "example.com"
+          }
         }
-      }
+      },
+      "tag": "proxy"
     },
     {
-      "tag": "direct",
-      "protocol": "freedom"
-    },
-    {
-      "tag": "block",
-      "protocol": "blackhole"
+      "protocol": "freedom",
+      "tag": "direct"
     }
   ],
   "routing": {
@@ -85,43 +58,15 @@
         "outboundTag": "proxy"
       },
       {
-        "type": "field",
-        "port": "443",
-        "network": "udp",
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "domain": [
-          "geosite:category-ads-all"
-        ],
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "ip": [
-          "geoip:private"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "type": "field",
-        "domain": [
-          "geosite:private"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "type": "field",
         "domain": [
           "domain:deepseek.com",
           "domain:deepseek.ai",
           "domain:deepseeksvc.com"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "domain": [
           "geosite:cn",
           "regexp:\\.cn$",
@@ -131,19 +76,20 @@
           "domain:liblib.tv",
           "domain:liblibai.com"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "ip": [
           "geoip:cn"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "network": "tcp,udp",
-        "outboundTag": "proxy"
+        "outboundTag": "proxy",
+        "type": "field"
       }
     ],
     "domainStrategy": "IPIfNonMatch"

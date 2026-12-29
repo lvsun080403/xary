@@ -1,0 +1,31 @@
+{
+  "log": {
+    "loglevel": "none",
+    "access": "none"
+  },
+  "inbounds": [
+    {
+      "listen": "127.79.17.6",
+      "port": 443,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "codex-cloud-environments.chatgpt.com",
+        "port": 443,
+        "network": "tcp"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "http",
+      "settings": {
+        "servers": [
+          {
+            "address": "127.0.0.1",
+            "port": 10809
+          }
+        ]
+      }
+    }
+  ]
+}

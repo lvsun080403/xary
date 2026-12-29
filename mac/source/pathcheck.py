@@ -2,7 +2,7 @@
 """pathcheck.py — 换 IP / 换端口后 30 秒验收这条链路值不值得用。
 
 用法:
-    python3 pathcheck.py 203.0.113.10            # 默认测 443
+    python3 pathcheck.py 203.0.113.11            # 默认测 443
     python3 pathcheck.py 203.0.113.10 8443
     python3 pathcheck.py 203.0.113.10 443 --sni www.bing.com
 
@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-host = sys.argv[1] if len(sys.argv) > 1 else "203.0.113.10"
+host = sys.argv[1] if len(sys.argv) > 1 else "203.0.113.11"
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 443
 sni = host
 if "--sni" in sys.argv:

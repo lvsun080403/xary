@@ -1,4 +1,4 @@
-# runtime state — never commit
+﻿# runtime state 鈥?never commit
 config.json
 node.json
 nodes.json
@@ -32,3 +32,4 @@ win/auto-pin.json
 
 # built macOS sync helper (source: mac/source/Sync.swift)
 XaryProxySync
+mac/system/relay/bin/

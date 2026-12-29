@@ -22,8 +22,8 @@ and changing OS means learning a second program.
 **Xary is the opposite bet.** One core, two thin shells, and the routing table kept as a plain
 file you can read, diff, and commit:
 
-- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel.
-- **Windows** — a portable folder: `xray.exe` + six `.bat` files + three `.ps1` scripts. No installer, no registry, no .NET runtime.
+- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel. An **opt-in local ChatGPT Relay** (2.0.0) lets apps that bypass the system proxy reach the local core without installing a certificate.
+- **Windows** — a portable folder with **one unified entry**: `一键部署.cmd` validates runtime/config/ports, starts the routes and relays, and writes only marked `hosts` lines and the system proxy. Preview with `部署前检查.cmd`, inspect with `连接检查.cmd`, undo with `一键还原.cmd`. No installer, MSI, TUN adapter or .NET runtime.
 - **Both** — the same node JSON shape, the same origin-based routing table, the same `socks5 :10809 / http :10810` ports.
 
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
@@ -48,18 +48,20 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 
 | | macOS | Windows |
 |---|---|---|
-| Shell | Swift/AppKit app, menu-bar item, WKWebView panel | `.bat` launchers + PowerShell helpers |
+| Shell | Swift/AppKit app, menu-bar item, WKWebView panel; optional ChatGPT Relay (2.0.0) | portable PowerShell 5.1 unified setup + `.cmd`/`.bat` entries |
 | Control surface | local panel `http://127.0.0.1:2080` | same panel, served by the bundled runtime |
 | Core | Xray 26.11.9 (arm64) | Xray 26.11.9 (x64) |
-| Extra GUI | — | v2rayN 7.25.6, with Xray / sing-box / mihomo kernels |
-| Node source | `runtime/node.json`, `nodes.json` | `scripts/node.json`, `scripts/auto-nodes.json` |
+| Extra GUI | — | optional v2rayN 7.25.6 in the maintainer's private build; the public template ships only the pinned Xray runtime |
+| Node source | `runtime/node.json`, `nodes.json` | `win/scripts/node.example.json` → your local `node.json` |
 | Rules | `runtime/routing-source.json` → generated `config.json` | `rules/rules.yaml` + `rules.json` |
 | Auto-route | `auto_route_tick()` in the panel, 15 s | `scripts/auto-switch.ps1`, 60 s |
 | Latency | TCP handshake ×3 per node, cached 20 s | same probe, `-Status` |
-| Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
+| Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut created only by the unified setup |
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
 | Codex relay (1.9.0) | read-only reconnect diagnostic: `mac/Mac-Codex-check.sh` | watchdog-supervised loopback relays for two Codex backend names (`docs/codex-relay.md`) |
+| Unified Windows setup (2.0.0) | — | one plan/check/status/undo flow for six configs, four kernel roles, nine loopback listeners (`docs/win-unified-setup.md`) |
+| ChatGPT Relay (2.0.0) | opt-in, locally signed Apple-silicon relay for `chatgpt.com:443`; separate pause/resume/uninstall (`docs/xary-relay.md`) | — |
 | Server-side BBR (1.8.0) | optional, Linux only — rollback kit in `mac/system/linux/` (`docs/network-2026-12-19.zh-CN.md`) | same |
 | Binaries in git | no — Release asset | no — Release asset |
 
@@ -112,28 +114,34 @@ and does not modify ChatGPT. State machine, limits and the one measured session:
 
 ### Windows
 
-```
-Xary\
-├─ app\xray.exe                 core
-├─ presets\client-tcp443.json   REALITY/TCP on 443 — first candidate since 1.7.0
-├─ presets\client-tcp.json      REALITY/TCP on 2053
-├─ presets\client-cf.json       VLESS/WS behind Cloudflare Tunnel
-├─ rules\rules.yaml             the table, human-readable
-├─ scripts\生成配置.bat          first run: create node.json, then build config.json
-├─ scripts\1-连接.bat            start core + system proxy on
-├─ scripts\2-断开.bat            proxy off, keep core
-├─ scripts\3-关闭节点.bat        kill core + proxy off
-├─ scripts\5-自动切换.bat        ChatGPT-first failover loop, swaps after two lost rounds
-├─ scripts\6-节点状态.bat        node table: TCP latency + current exit IP
-├─ scripts\启用语音网络.cmd       voice network: PKI rule, relay, hosts, verification
-├─ scripts\还原语音网络.cmd      undo both halves in the safe order
-├─ scripts\启用同步转发.cmd       Codex executor relay: starts it, adds one marked hosts line, verifies
-├─ scripts\还原同步转发.cmd       removes only that line, stops the executor relay
-└─ v2rayN\v2rayN.exe            optional GUI
+Since 2.0.0 the Windows package has a flat, portable layout. Keep it extracted as one folder:
+
+```text
+Xary-win\
+├─ 一键部署.cmd        install / repair: validate, start, verify, then enable proxy
+├─ 部署前检查.cmd      read-only preflight: payload, engine, configs, roles, listeners, hosts
+├─ 连接检查.cmd        read-only status: proxy, exit IP/colo and node health
+├─ 一键还原.cmd        undo what this deployment created; keep unrelated settings
+├─ xary-setup.ps1      the implementation; xary-hosts.ps1 is its elevated hosts helper
+├─ auto-switch.ps1     watchdog, auto-route and loopback-relay supervision
+├─ client-tcp443.json · client-tcp.json · client-cf.json
+├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
+├─ geoip.dat · geosite.dat      pinned rule data
+├─ v2rayN\bin\xray\xray.exe     pinned engine only (no GUI)
+├─ rules\ · deploy.json · docs\ · LICENSE · CHANGELOG.md · VERSION
 ```
 
-Double-click `生成配置.bat` → fill `node.json` → double-click it again → look for
-`Configuration OK.` → double-click `1-连接.bat`.
+**Public Release assets are sanitized review bundles, not ready-to-run installers.** The Windows
+`deploy.json` says `installable: false`; `xary-setup.ps1` pins the raw manifest digest and refuses
+to deploy. To build your own full package, supply your own node credentials and regenerate the
+manifest and pins for your build. Never upload that full package.
+
+The public Windows zip keeps the scripts, pinned engine and rule data needed to review the layout. It omits the optional v2rayN GUI, GUI runtime state and the stale `app/` duplicate; the private full build remains the only installable package.
+
+On a private full build, sign out of other proxies and pick one front end. For a first deployment,
+double-click `部署前检查.cmd`, then `一键部署.cmd` (accept the UAC prompt for the marked `hosts`
+entries). Use `一键还原.cmd` to roll back the first deployment of this version. The older voice,
+sync and per-function entries remain compatibility aliases; they do not bypass the unified plan.
 
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
@@ -254,6 +262,73 @@ logged `Remote environment is offline`, and the Mac showed the title while the b
 slow or blank. This is a reachability repair, not a guarantee for remote sessions, model speed
 or voice. Architecture, commands and the full evidence table: [docs/codex-relay.md](docs/codex-relay.md)
 (original Chinese field record: [docs/codex-sync-2026-12-30.zh-CN.md](docs/codex-sync-2026-12-30.zh-CN.md)).
+
+## Windows unified setup (2.0.0)
+
+Version 2.0.0 replaces the loose collection of launch scripts with a single planned deployment.
+It still needs no installer service: PowerShell 5.1, bundled `xray.exe`, `curl.exe` and CIM are
+enough. The setup records a plan in `%APPDATA%\dsh-proxy\xary-unified-30b.json` before changing
+anything, so undo can distinguish what it created from what was already there.
+
+- **One core, several jobs.** It starts the selected Xary route, plus the existing voice, durable
+  Codex and executor loopback relays. Each is started only if its exact mapping, port and pinned
+  SHA-256 match. Six client configurations pass `xray run -test` before launch.
+- **Small, reversible surface.** The system proxy points at `127.0.0.1:10809` with explicit
+  loopback/LAN bypasses. `hosts` changes are confined to uniquely marked lines with a dated backup;
+  unrelated entries and startup items are preserved; protected existing settings are refused
+  rather than overwritten.
+- **Read-only diagnostics.** Preflight and status do not change the machine. Check verifies the
+  manifest against the shipped raw files, then reports proxy, exit-IP/Cloudflare colo and node
+  health. Health success is not a promise about model speed or remote-session media.
+- **Safe failure.** Missing administrator consent, stale/unknown pins, mapping conflicts or a
+  failed readiness check stop the plan; the first-install failure path restores the recorded
+  previous state. The watchdog instance uses a named mutex instead of killing unrelated kernels.
+
+The public bundle is sanitized and deliberately refuses installation. Architecture, the full
+file/role table, rollback contract and what was — and was not — tested are in
+[`docs/win-unified-setup.md`](docs/win-unified-setup.md). The older protocol walkthroughs remain
+useful background for their individual relays.
+
+## ChatGPT Relay on macOS (2.0.0, opt-in)
+
+Some desktop apps ignore the system proxy. `XaryProxySync` handles environment variables; the new
+optional **Xary ChatGPT Relay 1.0.0** handles the remaining plain HTTPS path to `chatgpt.com:443`.
+It is a local TCP relay with a temporary, domain-scoped DNS answer that steers only that hostname
+to loopback. Subdomains keep normal DNS; there is **no TLS interception, no certificate
+installation, no packet capture and no hosts edit**. The application's own TLS verification stays
+in force, and the relay forwards through your local Xary HTTP inbound so your routing table still
+decides the real exit.
+
+The relay lives in [`mac/system/relay/`](mac/system/relay/README.md) and ships only for Apple
+silicon macOS 14+ in the macOS asset. Its C worker drops privileges; a small Objective-C supervisor
+owns the scoped resolution while active. The binaries are locally ad-hoc signed and not notarized.
+This is an administrator-authorized optional component: read
+[`docs/xary-relay.md`](docs/xary-relay.md) before installing.
+
+```bash
+cd ~/Downloads/Xary-mac-2.0.0                       # extracted release
+cd system/relay
+shasum -a 256 -c relay-manifest.txt                 # verify included components
+01-Install.command   # follow authorization; installs a system LaunchDaemon
+02-Check.command     # read-only: core, system proxy, scoped resolution and relay status
+03-Pause.command     # temporarily restore ordinary chatgpt.com resolution
+04-Resume.command    # re-enable the relay
+05-Uninstall.command # stop and remove the relay; deleting the zip does not uninstall it
+```
+
+**Scope and evidence.** Relay activation affects every process on that Mac that resolves
+`chatgpt.com` through the system resolver while Xary is on. It depends on the Xary core and
+system HTTP/HTTPS proxy being up; removing those dependencies yields an explicit inactive state.
+The upstream build report is a functional and privacy check on macOS 27.3, not a controlled speed
+benchmark. It does not establish that remote-session streaming or model latency is fixed. See the
+[`docs/xary-relay.md`](docs/xary-relay.md) status table and limits.
+
+## Companion: `dot-codex-local`
+
+The separate [`dot-codex-local`](https://github.com/lvsun080403/dot-codex-local) skill lets an AI
+agent on your laptop hand an explicitly authorized, ready-to-send instruction to the official
+Codex desktop CLI on a Windows host you control. It never changes proxy settings, accounts or
+lock state, writes receipts locally, and refuses to guess when a queue result is ambiguous.
 
 ## Server tuning — BBR (2026-12-19)
 

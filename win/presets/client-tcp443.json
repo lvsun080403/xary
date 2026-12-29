@@ -4,48 +4,25 @@
   },
   "inbounds": [
     {
-      "tag": "socks",
       "listen": "127.0.0.1",
       "port": 10809,
-      "protocol": "socks",
-      "settings": {
-        "udp": true,
-        "auth": "noauth"
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls"
-        ]
-      }
-    },
-    {
-      "tag": "http",
-      "listen": "127.0.0.1",
-      "port": 10810,
       "protocol": "http",
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls"
-        ]
+      "settings": {
+        "timeout": 0
       }
     }
   ],
   "outbounds": [
     {
-      "tag": "proxy",
       "protocol": "vless",
       "settings": {
         "vnext": [
           {
-            "address": "203.0.113.10",
+            "address": "203.0.113.9",
             "port": 443,
             "users": [
               {
-                "id": "00000000-0000-4000-8000-000000000000",
+                "id": "<UUID>",
                 "encryption": "none",
                 "flow": "xtls-rprx-vision"
               }
@@ -57,21 +34,18 @@
         "network": "tcp",
         "security": "reality",
         "realitySettings": {
-          "serverName": "www.example.com",
+          "serverName": "www.cloudflare.com",
           "fingerprint": "chrome",
-          "publicKey": "PUBLIC_KEY_BASE64URL_44CHARS_PLACEHOLDER000",
-          "shortId": "00000000",
+          "publicKey": "<PUBLIC_KEY>",
+          "shortId": "<SHORT_ID>",
           "spiderX": "/"
         }
-      }
+      },
+      "tag": "proxy"
     },
     {
-      "tag": "direct",
-      "protocol": "freedom"
-    },
-    {
-      "tag": "block",
-      "protocol": "blackhole"
+      "protocol": "freedom",
+      "tag": "direct"
     }
   ],
   "routing": {
@@ -85,43 +59,15 @@
         "outboundTag": "proxy"
       },
       {
-        "type": "field",
-        "port": "443",
-        "network": "udp",
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "domain": [
-          "geosite:category-ads-all"
-        ],
-        "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "ip": [
-          "geoip:private"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "type": "field",
-        "domain": [
-          "geosite:private"
-        ],
-        "outboundTag": "direct"
-      },
-      {
-        "type": "field",
         "domain": [
           "domain:deepseek.com",
           "domain:deepseek.ai",
           "domain:deepseeksvc.com"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "domain": [
           "geosite:cn",
           "regexp:\\.cn$",
@@ -131,19 +77,20 @@
           "domain:liblib.tv",
           "domain:liblibai.com"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "ip": [
           "geoip:cn"
         ],
-        "outboundTag": "direct"
+        "outboundTag": "direct",
+        "type": "field"
       },
       {
-        "type": "field",
         "network": "tcp,udp",
-        "outboundTag": "proxy"
+        "outboundTag": "proxy",
+        "type": "field"
       }
     ],
     "domainStrategy": "IPIfNonMatch"

@@ -1,5 +1,64 @@
 # Changelog
 
+## 2.0.0 — 2026-12-30
+
+Two platform-level updates plus a companion project: an opt-in local ChatGPT Relay for macOS,
+and a planned, reversible unified Windows setup. The app's core routing model and server-side
+BBR kit are unchanged. The public packages remain sanitized; the Windows bundle explicitly
+refuses installation until rebuilt with private inputs.
+
+### Added — macOS ChatGPT Relay (opt-in component 1.0.0)
+- `mac/system/relay/` — source, build script, README, component CHANGELOG and manifest for
+  Xary ChatGPT Relay: temporary host-scoped resolution for `chatgpt.com` → loopback TCP worker →
+  Xary's local HTTP inbound. Apple silicon, macOS 14+; no TLS interception, certificate install,
+  packet capture or hosts edit. Subdomains remain on ordinary DNS.
+- Five explicit operator actions: `01-Install.command`, `02-Check.command`, `03-Pause.command`,
+  `04-Resume.command`, `05-Uninstall.command`. Installation is an administrator-authorized
+  system LaunchDaemon; deleting the zip does not remove it. Pause restores ordinary resolution;
+  uninstall removes the service and scoped configuration. The C worker drops privileges.
+- `docs/xary-relay.md` — data path, requirements, operator commands, state interpretation,
+  system-wide scope and evidence limits. Upstream reports functional/privacy checks on macOS
+  27.3; these are not an independent speed benchmark or a remote-session fix.
+
+### Added — Windows unified setup
+- `win/scripts/xary-setup.ps1` + `xary-hosts.ps1`, root `一键部署.cmd`, `部署前检查.cmd`,
+  `连接检查.cmd`, `一键还原.cmd`. Flat, portable layout for PowerShell 5.1; no MSI, service,
+  TUN or .NET runtime.
+- One saved deployment plan distinguishes created resources from existing ones. Validate all
+  six configs with `xray run -test`, account for the primary route and three relay roles,
+  verify nine local listener owners/ports, then enable the system proxy. Failure stops the
+  plan; first-install rollback restores captured settings. Undo preserves unrelated entries
+  and moves managed payloads to a dated backup.
+- Hosts edits are limited to uniquely marked blocks with backup, expected-hash recheck,
+  conflict/duplicate/partial-line refusal and rollback on write failure.
+- `%APPDATA%\dsh-proxy\xary-unified-30b.json` records original startup/proxy state and plan.
+  Older voice/sync entry points become compatibility wrappers over the unified entry.
+- `docs/win-unified-setup.md` — layout, role matrix, reversible surface, sanitization and test
+  boundary. Public `deploy.json` has `installable: false`; the setup pins raw manifest/helper
+  digests (including CRLF-sensitive `deploy.json` and `durable-relay.json`) and refuses install.
+
+### Changed
+- Windows watchdog `auto-switch.ps1` now supervises voice/durable/executor relays from the
+  unified layout, with pin/mapping/port guards and strengthened automatic-route behavior.
+  Client presets refreshed under `win/presets/`: `client-tcp.json`, `client-tcp443.json`,
+  `client-cf.json`, `skydive-relay.json`, `durable-relay.json`, `codex-executor-relay.json`.
+- `mac/runtime/make-config.py` — optional v11 ChatGPT edge routing for the existing `LA-CF-WS`
+  node only: prefer `198.51.100.21` when present in DNS, add a Mux outbound + Work sync TCP
+  rules, keep root remote streams unmuxed; direct mode, other nodes and regular proxy path
+  unchanged. `mac/source/pathcheck.py` follows the sanitized `203.0.113.11` example.
+- `.gitattributes` protects byte-exact Windows manifest/relay payloads; `.gitignore` excludes
+  locally built relay binaries under `mac/system/relay/bin/`.
+- READMEs, macOS guide, changelog and desensitization notes updated; `VERSION` = `2.0.0`.
+- Companion repository [`lvsun080403/dot-codex-local`](https://github.com/lvsun080403/dot-codex-local):
+  portable codex-local delivery skill, official Windows Codex CLI queue with local receipts.
+
+### Verified and not claimed
+- Repository/static checks only for this publication: original macOS release manifest verified
+  by the upstream packer; curated Windows asset built from the sanitized tree only; hashes,
+  file modes and secrets scanned before upload. No live macOS relay or Windows UAC/reboot/live
+  tunnel acceptance was rerun here. Upstream report covers functionality on its test machines;
+  speed, voice/session quality and service availability are not guaranteed.
+
 ## 1.9.0 — 2026-12-30
 
 Windows: the desktop Codex client's two backend names get loopback relays, and the watchdog

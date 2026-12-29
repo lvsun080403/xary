@@ -1,0 +1,17 @@
+{
+  "release": "2026-12-30-b",
+  "installable": false,
+  "hashes": {
+    "geoip.dat": "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0",
+    "geosite.dat": "45dd317a68e7195705f2321afa1837aafcd97ce90bad0eab12474927f18e3985",
+    "client-tcp.json": "bd8985f534e9eca8ea7c306ff024b22e265f1ac83319cf8251d93bb4061b8f30",
+    "client-tcp443.json": "caad2796002488304feb0af8468f2ae7ff5007668487ba6c16ee1894af9bc1ed",
+    "client-cf.json": "f836af491afd1e64cd32b3d40b9ace04a5bda236d895d68ac53c46d4f47b816b",
+    "skydive-relay.json": "0fde3adb1a1b3ae95876f929ebd59c528e3684bf6435db214cfd79eac7649b5d",
+    "durable-relay.json": "6f32cc7bf08f0a9d02f20d1aedf95c778e884e8d107fcfe251bfa96ca39e8358",
+    "codex-executor-relay.json": "e4934f58eba0c7a174835463dc9feaf09ea9a44f8257dc9da4a953de30dff9f3",
+    "auto-switch.ps1": "19e746072d4228da4ae5ac42f045cad283f2af65e734f730d9889831ae6576c3",
+    "xary-hosts.ps1": "607b9755f86978bc836f804c43923a906b066fccae11b9d5d880739320d3a165",
+    "xray.exe": "accbc95197799903338d59796dff54f79e854cea6cfc87be9c9949211f9a96e6"
+  }
+}

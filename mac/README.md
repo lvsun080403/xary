@@ -132,6 +132,39 @@ probe that lies.
 These are the same operations the panel performs, minus the HTTP layer — useful over SSH or when
 the panel itself is the thing that is broken.
 
+## Optional local ChatGPT Relay (2.0.0)
+
+`system/relay/` contains the opt-in Xary ChatGPT Relay 1.0.0 for Apple-silicon macOS 14+. Use it
+when an app still bypasses the system proxy and needs the main `chatgpt.com:443` connection
+steered to loopback. It is a plain TCP relay through Xary's local HTTP inbound; it does not
+terminate TLS, install certificates, capture packets or edit hosts. Installation is an
+administrator-authorized system LaunchDaemon, separate from the app's LaunchAgent, and must be
+removed explicitly.
+
+```bash
+cd system/relay
+shasum -a 256 -c relay-manifest.txt
+bash ./01-Install.command     # inspect first; authorize at the macOS prompt
+bash ./02-Check.command       # read-only state and connectivity report
+bash ./03-Pause.command       # pause and restore ordinary resolution
+bash ./04-Resume.command
+bash ./05-Uninstall.command
+```
+
+The component keeps its binaries under `bin/` (not committed to git; present in the macOS
+Release asset; `Source/build.sh` rebuilds them). While active, the scoped DNS answer applies to
+every process resolving `chatgpt.com` through the system resolver on that Mac. The complete
+operator guide, status table, privacy boundaries and checks are in
+[`system/relay/README.md`](system/relay/README.md); repository-level notes and upstream evidence
+caveats are in [`docs/xary-relay.md`](../docs/xary-relay.md).
+
+The v11 runtime also offers optional ChatGPT edge routing for the existing `LA-CF-WS` node in
+`runtime/make-config.py`: only in rule mode, only when `sub.example.com` currently resolves to
+the configured test edge `198.51.100.21`, it adds a dedicated Mux outbound and separate rules
+for the ChatGPT/Codex Work sync names. Other nodes, direct mode and root remote streams bypass
+that path. Replace the TEST-NET edge with an address your own DNS actually returns; never add a
+literal edge without checking it.
+
 ## Reconnect diagnostic (read-only)
 
 1.9.0 adds no Mac relay and changes no app, LaunchAgent or routing code. Windows received the

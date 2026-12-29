@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """routing-source.json (v2rayN 格式) + node.json + settings.json + mode -> config.json"""
+import copy
 import io
 import json
 import os
@@ -160,6 +161,43 @@ cfg = {
         {"tag": "direct", "protocol": "freedom", "settings": {}},
         {"tag": "block", "protocol": "blackhole", "settings": {"response": {"type": "http"}}}],
     "routing": routing}
+
+# --- Optional ChatGPT edge routing (v11, 2026-12-30) -------------------------------
+# For the existing LA-CF-WS node only, prefer the tested A record while DNS still lists it.
+# Keep other hosts, direct mode, and the regular proxy path untouched.
+PREFERRED_EDGE = "198.51.100.21"   # TEST-NET-2 placeholder; use an edge IP your own DNS returns
+if mode == "rule" and n.get("name") == "LA-CF-WS" and n.get("address") == "sub.example.com" and n.get("transport") == "ws":
+    import socket
+    try:
+        live_edges = {ai[4][0] for ai in socket.getaddrinfo(n["address"], None, socket.AF_INET, socket.SOCK_STREAM)}
+    except OSError:
+        live_edges = set()
+    if PREFERRED_EDGE in live_edges:
+        for pos, rule in enumerate(routing["rules"]):
+            if rule.get("outboundTag") == "proxy" and "domain:chatgpt.com" in rule.get("domain", []):
+                chat = copy.deepcopy(cfg["outbounds"][0])
+                chat["tag"] = "chatgpt-cf"
+                chat["settings"]["vnext"][0]["address"] = PREFERRED_EDGE
+                chat["mux"] = {"enabled": True, "concurrency": 4, "xudpConcurrency": -1}
+                cfg["outbounds"].append(chat)
+                routing["rules"].insert(pos, {"type": "field", "domain": ["domain:chatgpt.com"],
+                                              "network": "tcp", "outboundTag": "chatgpt-cf"})
+                summary.insert(pos - 1, {"remark": "ChatGPT connection reuse", "tag": "chatgpt-cf", "count": 1})
+                # Dedicated TCP connections for Work event streams, still through the current proxy.
+                sync_hosts = ["full:codex-cloud-backend.chatgpt.com",
+                              "full:codex-cloud-environments.chatgpt.com", "full:ws.chatgpt.com"]
+                routing["rules"].insert(pos, {"type": "field", "domain": sync_hosts,
+                                              "network": "tcp", "outboundTag": "proxy"})
+                summary.insert(pos - 1, {"remark": "Codex work sync", "tag": "proxy", "count": len(sync_hosts)})
+                # Keep root-domain remote streams off Mux on the tested alternate edge.
+                remote = copy.deepcopy(chat)
+                remote.pop("mux", None)
+                remote["tag"] = "chatgpt-remote"
+                cfg["outbounds"].append(remote)
+                routing["rules"].insert(pos, {"type": "field", "domain": ["full:chatgpt.com"],
+                                              "network": "tcp", "outboundTag": "chatgpt-remote"})
+                summary.insert(pos - 1, {"remark": "ChatGPT root domain and remote sessions", "tag": "chatgpt-remote", "count": 1})
+                break
 
 dump(cfg, os.path.join(d, "config.json"))
 dump(summary, os.path.join(d, "rules-active.json"))
