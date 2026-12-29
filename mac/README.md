@@ -132,6 +132,31 @@ probe that lies.
 These are the same operations the panel performs, minus the HTTP layer — useful over SSH or when
 the panel itself is the thing that is broken.
 
+## Reconnect diagnostic (read-only)
+
+1.9.0 adds no Mac relay and changes no app, LaunchAgent or routing code. Windows received the
+Codex backend relays; on macOS the companion is `Mac-Codex-check.sh` beside this README. Run it
+from Terminal after reproducing a slow load:
+
+```bash
+bash Mac-Codex-check.sh
+```
+
+It is optional and read-only. After checking that it is on Darwin, it prints process counts and
+the enabled system-proxy summary, then aggregates the last ~20 minutes of client logs in
+`~/Library/Logs/{Codex,ChatGPT}` into counts and latest UTC timestamps for seven signatures
+(offline remote environment, unknown stream, sequence gap/replay timeout, opening handshake
+timeout, thread load/resume failures, durable-host errors, executor rendezvous unavailable)
+plus remote-control connections. It also times HTTPS to `chatgpt.com` and the two Codex backend
+names directly and, when `127.0.0.1:10810` is listening, through Xary's HTTP proxy. Output is
+limited to aggregates and timings — no raw log lines, chat text, host IDs or credentials.
+
+Counts are hints, not proof: one fault can be logged many times and zero new events does not
+mean the session is healthy. 401/403/404 proves an HTTPS response only. The script changes no
+network setting and fixes nothing by itself. It passed `bash -n`; it has not been run on macOS
+by the maintainer. What Windows observed, and why two-way acceptance is still open, is in
+[`docs/codex-relay.md`](../docs/codex-relay.md).
+
 ## Server-side BBR (optional, Linux only)
 
 The macOS app never modifies the server. The Los Angeles VPS had TCP BBR enabled for new

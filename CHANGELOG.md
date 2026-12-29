@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.9.0 — 2026-12-30
+
+Windows: the desktop Codex client's two backend names get loopback relays, and the watchdog
+keeps the new executor relay alive. The macOS app/runtime, the server and the routing table are
+unchanged.
+
+### Added
+- `win/scripts/codex-executor-relay.json` — one `dokodemo-door` inbound on `127.79.17.6:443`
+  for `codex-cloud-environments.chatgpt.com`, forwarded through Xary's local HTTP inbound on
+  `127.0.0.1:10810`. Plain TCP relay: no TLS interception, no certificate replacement, no app
+  data reset. The upstream package used HTTP `10809`; this copy matches the repository presets.
+- `win/scripts/durable-relay.json` — reference copy of the older backend relay on
+  `127.79.17.5:443` (`codex-cloud-backend.chatgpt.com`). Kept for inspection and optional
+  supervision; `sync-setup.ps1` never creates or removes its mapping.
+- `win/scripts/sync-hosts.ps1` — elevated helper that backs up `hosts` (`hosts.bak-YYYY-MM-DD[-n]`)
+  and adds or removes only the line marked `Xary-Codex-Executor-20261230`; refuses duplicates,
+  conflicts and hand-edited managed lines.
+- `win/scripts/sync-setup.ps1` — portable `-TestOnly` / enable / `-Undo`: pinned-config hash and
+  `xray run -test`, starts the executor relay if absent, probes HTTPS through loopback with
+  `curl --resolve`, installs the marked hosts line, then re-probes through normal resolution.
+  Undo removes only that line and stops the executor relay; durable relay, voice mapping and
+  hosts backups stay untouched.
+- `win/scripts/启用同步转发.cmd`, `还原同步转发.cmd` — double-click entry points.
+- `mac/Mac-Codex-check.sh` — optional read-only diagnostic: aggregate counts of seven recent
+  client-log failure signatures plus direct-versus-Xary HTTPS timings for `chatgpt.com` and the
+  two backend names. Prints no raw logs, chat text, host IDs or credentials; syntax-checked with
+  `bash -n`, not runtime-tested on macOS.
+- `docs/codex-relay.md` — architecture, supervision rules, install/undo, measured results and
+  limits. `docs/codex-sync-2026-12-30.zh-CN.md` keeps the original Chinese field record.
+
+### Changed
+- `win/scripts/auto-switch.ps1` — `-Watch` calls `Start-CodexRelays` each round before the voice
+  relay check and health tick. A relay starts only if its exact hosts mapping is present, its
+  loopback port is not already listening, and its config matches the SHA-256 pin
+  (`153B6031…` executor, `1D0CDBEF…` durable). Edited configs are not auto-launched. The
+  single-instance mutex and existing voice supervision are unchanged.
+- README / Windows guides / desensitization notes updated for 1.9.0.
+
+### Verified and not claimed
+- Upstream full-package field notes: both relays listening with established connections;
+  `chatgpt.com` returned 200, exit IP and Cloudflare `LAX, US` unchanged; executor root
+  returned 404 (reachability only). Two backend instances re-established around 00:14 local
+  time; the executor connected at 00:19:25 on attempt 845; no new retries of either class were
+  seen until 00:25. Hosts-helper round-trip/duplicate/conflict checks and six simulated setup
+  checks passed. No destructive disconnect or full-machine rollback was run on live sessions.
+- Not proved: Windows as a client still logged `Remote environment is offline`; on the Mac the
+  title appeared but the body stayed very slow or blank — **two-way acceptance did not pass**.
+  This is a reachability repair, not a promise that remote sessions, models or voice become
+  instant.
+- Repository build checks: both normalised relay configs pass `xray.exe run -test` with the
+  bundled 26.11.9 binary; all three PowerShell scripts parse under Windows PowerShell 5.1;
+  `sync-setup.ps1 -TestOnly` passes; the Mac script passes `bash -n`. No live relay traffic was
+  sent from this sanitized repository.
+
 ## 1.8.0 — 2026-12-19
 
 Server-side BBR tuning and the benchmark that justified it; the macOS app, the Windows scripts

@@ -42,6 +42,16 @@ $ProbeUrl2 = "https://codex-cloud-backend.chatgpt.com/"
 $CooldownSec = 180
 $HostsMarker = "# Xary Skydive 20261219 begin"
 
+# The desktop Codex client also opens two backend names directly. Each relay below is started
+# on demand, and only when all three checks pass: the hosts file maps the exact name to its
+# loopback IP, nothing is listening on that IP:443, and the config beside this script is
+# byte-identical to the shipped one (SHA-256 pin). The backend entry is a reference copy of
+# an earlier relay; sync-setup.ps1 manages only the executor entry (127.79.17.6).
+$CodexRelays = @(
+  @{ ip = "127.79.17.5"; name = "codex-cloud-backend.chatgpt.com";      file = "durable-relay.json";         sha256 = "1D0CDBEF0602957A261EA6466E3364DCD469DD959438165736480362EEE689B0" },
+  @{ ip = "127.79.17.6"; name = "codex-cloud-environments.chatgpt.com"; file = "codex-executor-relay.json"; sha256 = "153B6031E9C81128EAF243B9174401914471D2D7FBCAB412C43076A645692C43" }
+)
+
 function Log($msg) {
   $line = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $msg
   Add-Content -Path $Log -Value $line -Encoding UTF8
@@ -339,6 +349,34 @@ function Start-SkydiveRelay {
   if (-not $worker -or $worker.HasExited) { Log "Skydive relay start failed" } else { Log "Skydive relay started" }
 }
 
+function Find-RelayConfig([string]$name) {
+  foreach ($dir in @($Root, $PSScriptRoot)) {
+    $p = Join-Path $dir $name
+    if (Test-Path -LiteralPath $p) { return (Resolve-Path -LiteralPath $p).Path }
+  }
+  return $null
+}
+
+function Start-CodexRelays {
+  # Per-tick repair for the two Codex backend relays. A relay that is already listening is
+  # left alone; a missing/edited config is never launched, because a hosts entry alone is
+  # not a reason to run an arbitrary file. -Watch calls this before the health Tick.
+  $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+  try { $hostsText = [IO.File]::ReadAllText($hostsFile) } catch { return }
+  $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+  foreach ($entry in $CodexRelays) {
+    $pattern = '(?im)^[ \t]*' + [regex]::Escape($entry.ip) + '[ \t]+' + [regex]::Escape($entry.name) + '(?:[ \t#]|\r?$)'
+    if ($hostsText -notmatch $pattern) { continue }
+    if ($listeners | Where-Object { $_.Address.ToString() -eq $entry.ip -and $_.Port -eq 443 }) { continue }
+    $file = Find-RelayConfig $entry.file
+    if (-not $file) { continue }
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $entry.sha256) { continue }
+    $worker = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $file) -WindowStyle Hidden -ArgumentList ('run -c "{0}"' -f $file) -PassThru
+    Start-Sleep -Milliseconds 550
+    if ($worker -and -not $worker.HasExited) { Log ("Codex relay restored " + $entry.ip) } else { Log ("Codex relay not started " + $entry.ip) }
+  }
+}
+
 if ($Status) { Show-Status; return }
 if ($Unpin) { if (Test-Path $PinF) { Remove-Item $PinF -Force }; Log "已解除锁定"; return }
 if ($Pin) {
@@ -366,6 +404,7 @@ if ($Watch) {
   if (-not $created) { Log "已有守护实例在运行，本实例退出"; return }
   Log ("GPT 守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval, $FailTT)
   while ($true) {
+    try { Start-CodexRelays } catch { Log ("Codex relay check failed: " + $_.Exception.Message) }
     try { Start-SkydiveRelay } catch { Log ("Skydive relay check failed: " + $_.Exception.Message) }
     try { Tick } catch { Log ("异常: " + $_.Exception.Message) }
     Start-Sleep -Seconds $Interval

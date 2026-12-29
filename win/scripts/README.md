@@ -70,6 +70,7 @@ Xary\
 | 自动切换 | `5-自动切换.bat` |
 | 节点状态 | `6-节点状态.bat` |
 | 语音网络（1.7.0） | `启用语音网络.cmd` / `还原语音网络.cmd` |
+| Codex 同步转发（1.9.0） | `启用同步转发.cmd` / `还原同步转发.cmd` |
 
 ---
 
@@ -153,6 +154,44 @@ ChatGPT 桌面端的语音网络会直连 `chatgpt.com` 和 `ab.chatgpt.com`。�
 执行。`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会顺手把转发进程拉起来。
 
 手工执行与限制见 `docs/win-voice-network.md`（仓库 docs 目录与压缩包根目录下都有）。
+
+## Codex 同步转发（1.9.0）
+
+ChatGPT/Codex 桌面端的 Codex 部分还会直连两个后端名字。它们不走上面的语音转发，也可能在
+浏览正常时让任务卡在重连。1.9.0 让 `-Watch` 每轮在语音巡检之前先跑 `Start-CodexRelays`，
+看管两个纯 TCP 回环转发：
+
+| 回环入口 | 后端域名 | 配置 | 谁管 |
+|---|---|---|---|
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `durable-relay.json` | 较早后台转发的参考副本；已有映射时一并巡检，安装器不建、不删、不停它 |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `codex-executor-relay.json` | 本次新增的执行器转发，由 `sync-setup.ps1` 安装与撤销 |
+
+两个配置都是 `dokodemo-door` 入站 + 本机 HTTP 出站 `127.0.0.1:10810`（与仓库 presets 的
+HTTP 入站一致）。只转发 TCP，**不解密 TLS、不替换证书、不清数据库、不改分流表**。只有
+`hosts` 精确映射存在、端口无人监听、配置文件 SHA-256 与脚本里的钉值一致（执行器
+`153B6031…`，后台 `1D0CDBEF…`）三者同时满足，守护才拉起随包内核；改过的配置不会自动运行。
+
+先让 Xary 连上并保持守护运行；刚升级的旧版守护要重启一次才会加载新代码。然后双击
+`启用同步转发.cmd`，或运行 `.\scripts\sync-setup.ps1`。它会核验配置哈希、跑
+`xray run -test`、必要时启动执行器转发、用 `curl --resolve` 经回环验 HTTPS，再提权调用
+`sync-hosts.ps1` 备份 `hosts` 并只写入一行：
+
+```
+127.79.17.6 codex-cloud-environments.chatgpt.com # Xary-Codex-Executor-20261230
+```
+
+最后按普通解析复验。根路径返回 404 是正常现象，HTTPS 有响应只说明可达，不代表已登录。
+`sync-setup.ps1 -TestOnly` 只做 hosts 文本的往返、重复、冲突和手改保护检查，不改系统。
+
+`还原同步转发.cmd`（`.\scripts\sync-setup.ps1 -Undo`）先删这一条标记行，再停止本目录启动的
+执行器转发；旧后台转发、语音映射、守护与历史备份都保留，也不在停止 Xary 时顺手改别的。
+映射是全机生效的，其他解析该域名的程序同样依赖 Xary。守护只负责拉起，不会主动杀掉仍在
+运行的转发。仓库版守护本身已包含新代码，没有旧版备份可恢复。
+
+维护者完整版实测到 00:19:25 执行器第 845 次尝试连上，至 00:25 未再见两类新重试，但
+Windows 被控端仍报 `Remote environment is offline`，Mac 正文仍慢或空白，**双向验收未通过**。
+这只是可达性修复，不保证远程会话或模型速度。架构、证据与边界：
+`docs/codex-relay.md`；维护者原始中文记录：`docs/codex-sync-2026-12-30.zh-CN.md`。
 
 ---
 

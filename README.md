@@ -59,6 +59,7 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut |
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
+| Codex relay (1.9.0) | read-only reconnect diagnostic: `mac/Mac-Codex-check.sh` | watchdog-supervised loopback relays for two Codex backend names (`docs/codex-relay.md`) |
 | Server-side BBR (1.8.0) | optional, Linux only — rollback kit in `mac/system/linux/` (`docs/network-2026-12-19.zh-CN.md`) | same |
 | Binaries in git | no — Release asset | no — Release asset |
 
@@ -126,6 +127,8 @@ Xary\
 ├─ scripts\6-节点状态.bat        node table: TCP latency + current exit IP
 ├─ scripts\启用语音网络.cmd       voice network: PKI rule, relay, hosts, verification
 ├─ scripts\还原语音网络.cmd      undo both halves in the safe order
+├─ scripts\启用同步转发.cmd       Codex executor relay: starts it, adds one marked hosts line, verifies
+├─ scripts\还原同步转发.cmd       removes only that line, stops the executor relay
 └─ v2rayN\v2rayN.exe            optional GUI
 ```
 
@@ -219,6 +222,38 @@ forward the four names' TCP connections through Xary's local HTTP inbound — an
 setting**. `还原语音网络.cmd` removes the `hosts` entries and stops the relay first, then removes
 the rules; run it before stopping Xary. `auto-switch.ps1 -Watch` keeps the relay alive while the
 hosts block is present. Details and limits: [docs/win-voice-network.md](docs/win-voice-network.md).
+
+## Codex relay on Windows (1.9.0)
+
+The ChatGPT/Codex desktop client also opens `codex-cloud-backend.chatgpt.com` and
+`codex-cloud-environments.chatgpt.com` directly. Behind this tunnel those connections can stall
+while browsing works. Since 1.9.0 the Windows watchdog supervises two plain TCP relays on
+loopback; both forward through Xary's local HTTP inbound on `127.0.0.1:10810` with **no TLS
+interception, no certificate replacement and no app-data reset**.
+
+| Loopback | Backend name | Config | Managed by `sync-setup.ps1` |
+|---|---|---|---|
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `durable-relay.json` | no — reference copy of an earlier relay |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `codex-executor-relay.json` | yes — the new executor relay |
+
+Every `auto-switch.ps1 -Watch` round checks both entries and starts the bundled core only when
+the exact `hosts` mapping exists, the loopback port is free and the config still matches its
+SHA-256 pin. With Xary connected and the watchdog running, double-click `启用同步转发.cmd`
+(or run `.\scripts\sync-setup.ps1`): it validates the config with `xray run -test`, starts the
+relay, proves HTTPS through loopback with `curl --resolve`, adds one marked `hosts` line
+(elevated, with backup) and re-probes through normal resolution. `还原同步转发.cmd` removes
+that line first, then stops the executor relay; the older backend relay, voice relay and
+backups are untouched. `sync-setup.ps1 -TestOnly` checks the hosts text logic without touching
+the machine. On macOS, `bash Mac-Codex-check.sh` only counts recent client-log events and times
+direct-versus-Xary probes; it changes nothing.
+
+What the maintainer saw on the full Windows installation: both relays listened, the client
+regained backend connections and the executor connected at 00:19:25 after 845 attempts, with no
+new retries of those two classes until 00:25. What is **not** proved: Windows as a client still
+logged `Remote environment is offline`, and the Mac showed the title while the body stayed very
+slow or blank. This is a reachability repair, not a guarantee for remote sessions, model speed
+or voice. Architecture, commands and the full evidence table: [docs/codex-relay.md](docs/codex-relay.md)
+(original Chinese field record: [docs/codex-sync-2026-12-30.zh-CN.md](docs/codex-sync-2026-12-30.zh-CN.md)).
 
 ## Server tuning — BBR (2026-12-19)
 
@@ -350,10 +385,13 @@ xary/
 │  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist · local.xary.proxy-sync.plist (LaunchAgents)
 │  │                 install-sync.sh · check-gpt.command · rollback-sync.command
 │  │                 linux/ — BBR drop-ins · original.conf · revert.sh (server-side, optional)
+│  ├─ Mac-Codex-check.sh   read-only client-log / HTTPS diagnostic for macOS
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
 │  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
 │  │                 voice-setup.ps1 · voice-pki.ps1 · voice-hosts.ps1 · skydive-relay.json · *.cmd
+│  │                 sync-setup.ps1 · sync-hosts.ps1 · codex-executor-relay.json · durable-relay.json
+│  │                 启用同步转发.cmd · 还原同步转发.cmd
 │  ├─ presets/       client-tcp443.json · client-tcp.json · client-cf.json — candidates the switcher rotates through
 │  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
 │  └─ rules/         rules.yaml · rules.json   (policies/ for the v2rayN form)
@@ -366,6 +404,7 @@ xary/
 │  ├─ desensitization.md
 │  ├─ chatgpt-env-sync.md
 │  ├─ win-voice-network.md
+│  ├─ codex-relay.md · codex-sync-2026-12-30.zh-CN.md
 │  ├─ network-2026-12-19.zh-CN.md
 │  ├─ xary-session.md
 │  └─ session-log.zh-CN.md
@@ -413,6 +452,8 @@ that produced zero hits.
       relay (`docs/win-voice-network.md`)
 - [x] Server-side BBR experiment, interleaved A/B numbers and a rollback kit
       (`mac/system/linux/`, `docs/network-2026-12-19.zh-CN.md`)
+- [x] Windows: watchdog-supervised Codex backend relays and a read-only Mac reconnect check
+      (`docs/codex-relay.md`, `mac/Mac-Codex-check.sh`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

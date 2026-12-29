@@ -30,7 +30,7 @@ Xary\
    ├─ 生成配置.bat              first run: node.json then config.json
    ├─ make-config.ps1           node.json + rules.json → config.json (+ xray -test)
    ├─ switch-proxy.ps1          HKCU proxy on/off with wininet refresh
-   ├─ auto-switch.ps1           failover, -Pin / -Unpin, relay supervisor in -Watch
+   ├─ auto-switch.ps1           failover, -Pin / -Unpin, voice + Codex relay supervisor in -Watch
    ├─ auto-nodes.json           candidate list: id, name, config, rank
    ├─ voice-pki.ps1             PKI routing rule in the presets (add / -Undo)
    ├─ voice-setup.ps1           loopback HTTPS relay for ChatGPT voice (add / -Undo)
@@ -38,6 +38,12 @@ Xary\
    ├─ skydive-relay.json        six dokodemo-door inbounds → local HTTP inbound
    ├─ 启用语音网络.cmd          1.7.0: install voice relay + hosts + PKI rule
    ├─ 还原语音网络.cmd          undo both halves in the safe order
+   ├─ codex-executor-relay.json 1.9.0: 127.79.17.6:443 → local HTTP 10810
+   ├─ durable-relay.json        reference: older 127.79.17.5 backend relay (not installed)
+   ├─ sync-setup.ps1            portable executor relay: -TestOnly / enable / -Undo
+   ├─ sync-hosts.ps1            elevated helper: backs up hosts, one marked line
+   ├─ 启用同步转发.cmd          1.9.0: start relay, map executor name, verify HTTPS
+   ├─ 还原同步转发.cmd          remove that mapping, stop only the executor relay
    └─ node.example.json         template
 ```
 
@@ -166,6 +172,64 @@ then removes the PKI rule — do that before you stop or uninstall Xary.
 
 `auto-switch.ps1 -Watch` keeps the relay alive while the hosts block is present. Details,
 manual commands and limits: [../docs/win-voice-network.md](../docs/win-voice-network.md).
+
+## Codex backend relays (1.9.0)
+
+The Codex side of the desktop client opens two more names directly. They are separate from the
+voice relay above. Since 1.9.0 `auto-switch.ps1 -Watch` supervises both loopback relays in
+`$CodexRelays`, before the voice check and the health tick of each ~60 s round:
+
+| Loopback | Name | Config | Applies to |
+|---|---|---|---|
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `durable-relay.json` | reference copy of the earlier background relay; supervised if mapped, never installed here |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `codex-executor-relay.json` | new executor relay; installed and removed by `sync-setup.ps1` |
+
+Both configs are Xray `dokodemo-door` listeners with one HTTP outbound to `127.0.0.1:10810` —
+the repository's local HTTP inbound, not the SOCKS port. They forward TCP only: no TLS
+interception, no certificate replacement, no app-data reset and no routing-table edit. The
+watchdog starts the bundled `app\xray.exe` with a relay config only if the exact hosts mapping
+is present, the loopback port is not already listening, and the config file matches its SHA-256
+pin (`153B6031…` executor, `1D0CDBEF…` durable, full hashes in `auto-switch.ps1`). An edited
+config is never auto-launched. A relay that is already listening is left alone. Removing the
+mapping stops future auto-starts; an already running executor relay stays up until
+`sync-setup.ps1 -Undo`, the relay process exits, or the core is restarted. `-Undo` never stops
+the older backend relay, which keeps running until it exits or the core is restarted. Existing voice supervision, the single-instance
+mutex and the selected node are untouched.
+
+Requirements: an extracted release with `app\xray.exe` and the 1.9.0 watchdog loaded. Restart
+an older resident `-Watch` once after upgrading, connect Xary (`1-连接.bat`), then:
+
+```powershell
+.\scripts\sync-setup.ps1 -TestOnly   # pure hosts-text checks only
+.\scripts\sync-setup.ps1             # or double-click 启用同步转发.cmd
+.\scripts\sync-setup.ps1 -Undo       # or double-click 还原同步转发.cmd
+```
+
+Enable checks the config hash and `xray run -test`, starts the executor relay hidden if needed,
+probes `https://codex-cloud-environments.chatgpt.com/` through `127.79.17.6:443` with
+`curl --resolve`, then asks `sync-hosts.ps1` (elevated, with `hosts.bak-YYYY-MM-DD[-n]`) to add
+exactly one line:
+
+```
+127.79.17.6 codex-cloud-environments.chatgpt.com # Xary-Codex-Executor-20261230
+```
+
+and probes again using normal resolution. The root path answers 404; an HTTPS status only
+shows reachability, not a signed-in session. `sync-hosts.ps1` refuses duplicates, a conflicting
+mapping or a hand-edited managed line. Undo removes only that marked line and stops only the
+executor relay launched from this extracted folder; the older backend relay, voice mapping,
+their backups and all app data are left alone. Run undo before stopping Xary. The hosts entry
+is machine-wide, so other apps on this PC also depend on Xary while it is present. The
+installer does not restart ChatGPT/Codex; an already-open connection may linger.
+
+Unlike the maintainer's full installation, the repository copy of `auto-switch.ps1` already
+contains the new supervision and there is no older watchdog backup to restore. Results from
+the maintainer's machine, limits and what remains unproven (two-way acceptance did not pass;
+Mac bodies stayed slow even after the Windows relays connected) are in
+[../docs/codex-relay.md](../docs/codex-relay.md). On macOS the companion
+[`mac/Mac-Codex-check.sh`](../mac/Mac-Codex-check.sh) is read-only: recent log-signature
+counts and direct-versus-Xary HTTPS timings only. It has been syntax-checked, not run on macOS
+by the maintainer.
 
 ## Two front ends, pick one
 

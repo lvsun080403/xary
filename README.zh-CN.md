@@ -58,6 +58,7 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用六个 `.bat` �
 | 开机自启 | `mac/system/com.xary.app.plist`（LaunchAgent） | 启动文件夹快捷方式 |
 | 登录环境同步 | `XaryProxySync` LaunchAgent：给 ChatGPT 桌面端注入代理变量（`docs/chatgpt-env-sync.md`） | — |
 | 语音网络（1.7.0） | — | 回环 HTTPS 转发 + 四条精确 `hosts` + 证书状态分流规则（`docs/win-voice-network.md`） |
+| Codex 中继（1.9.0） | 只读重连诊断 `mac/Mac-Codex-check.sh` | 守护看管的两个回环转发，对应 Codex 的两个后端域名（`docs/codex-relay.md`） |
 | 服务器侧 BBR（1.8.0） | 可选，Linux 专用 —— `mac/system/linux/`（`docs/network-2026-12-19.zh-CN.md`） | 同左 |
 | 安装 | 拖进 `~/Applications`，清一次 quarantine | 解压即用，不写注册表 |
 
@@ -126,6 +127,8 @@ Xary\
 ├─ scripts\6-节点状态.bat        节点表：TCP 延迟 + 当前出口 IP
 ├─ scripts\启用语音网络.cmd       语音网络：证书规则、转发进程、hosts、验证
 ├─ scripts\还原语音网络.cmd       按安全顺序撤销以上两半
+├─ scripts\启用同步转发.cmd       Codex 执行器转发：启动、写入一条带标记的 hosts、验证
+├─ scripts\还原同步转发.cmd       只删这一条映射并停止执行器转发
 └─ v2rayN\v2rayN.exe            可选图形界面
 ```
 
@@ -241,6 +244,39 @@ ChatGPT 桌面端的语音网络直连 `chatgpt.com` 和 `ab.chatgpt.com`；Wind
 再撤规则，要在停掉 Xary 之前运行；`auto-switch.ps1 -Watch` 在 `hosts` 块存在时会保持转发进程。
 细节与限制：[docs/win-voice-network.md](docs/win-voice-network.md)。
 
+## Windows Codex 同步转发（1.9.0）
+
+ChatGPT/Codex 桌面端还会直接访问 `codex-cloud-backend.chatgpt.com` 和
+`codex-cloud-environments.chatgpt.com`，它们不走 `chatgpt.com` 的语音转发，也可能在主隧道
+正常时卡在重连。1.9.0 起，Windows 守护每轮巡检两个回环 TCP 转发；两者都经 Xary 本机 HTTP
+入站 `127.0.0.1:10810` 转出（仓库版出站端口与 `presets/client-*.json` 一致）。**不解密 TLS、
+不替换证书、不清数据库或应用数据**，桌面端仍自行验证公钥证书。
+
+| 回环入口 | 后端域名 | 仓库配置 | `sync-setup.ps1` 是否管理 |
+|---|---|---|---|
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `win/scripts/durable-relay.json` | 否 —— 较早后台转发的参考副本 |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `win/scripts/codex-executor-relay.json` | 是 —— 本次新增的执行器转发 |
+
+`auto-switch.ps1 -Watch` 每轮先跑 `Start-CodexRelays`：只有 `hosts` 里有精确映射、回环端口
+没人监听、且配置文件与发布的 SHA-256 钉值一致，才拉起随包内核。手改过的配置不会被自动
+启动；映射删掉，转发就失去启动条件。先双击 `1-连接.bat`，并让 1.9.0 守护常驻（旧版守护
+若还在内存里运行，需重启一次加载新代码），再双击 `启用同步转发.cmd` 或运行
+`.\scripts\sync-setup.ps1`：它核对配置哈希并跑 `xray run -test`，启动执行器转发，用
+`curl --resolve` 经回环验 HTTPS，再提权备份 `hosts` 并写入一行
+`127.79.17.6 codex-cloud-environments.chatgpt.com # Xary-Codex-Executor-20261230`，最后按
+普通解析复验。`sync-setup.ps1 -TestOnly` 只检查 hosts 文本的往返、重复、冲突与手改保护；
+`还原同步转发.cmd`（`-Undo`）先删这条标记行，再停执行器转发，不碰旧后台转发、语音转发和
+历史备份。`hosts` 是全机生效的：映射存在时，本机其他解析该域名的程序也依赖 Xary。
+
+**实测到哪一步**：上游完整版记录显示，两个后台实例约 00:14 恢复，执行器于 00:19:25 第 845
+次尝试连接成功，至 00:25 未再见这两类新重试；但 Windows 作为被控端仍出现 `Remote
+environment is offline`，Mac 反馈是标题能看到、正文仍然很慢或空白，**双向验收没有通过**。
+这是 Windows 客户端的可达性修复，不保证旧会话正文、模型速度或语音立即恢复，也没有在线上
+连接上做破坏性断线或整机回滚测试。macOS 的 `Mac-Codex-check.sh` 只是只读测量：汇总近 20
+分钟客户端日志的七类事件计数，并比较直连与经 Xary 的 HTTPS 耗时，不改任何网络设置；仅做过
+`bash -n` 语法检查。细节、操作步骤与边界：[docs/codex-relay.md](docs/codex-relay.md)；维护者
+原始中文记录：[docs/codex-sync-2026-12-30.zh-CN.md](docs/codex-sync-2026-12-30.zh-CN.md)。
+
 ## 服务器调优：BBR（1.8.0）
 
 macOS 应用和分流表没有变化，这一节改的是服务器。洛杉矶 VPS 为新连接启用 TCP BBR（队列保持
@@ -329,6 +365,7 @@ Google 首页，维持 REALITY 2053（新连接 1.53 s，443 为 2.27 s）。未
 - [x] Windows：以 ChatGPT 为探针的自动切换、REALITY/TCP 443 候选、语音网络回环转发
       （`docs/win-voice-network.md`）
 - [x] 服务器侧 BBR：交替 A/B 实测数据与回滚套件（`mac/system/linux/`、`docs/network-2026-12-19.zh-CN.md`）
+- [x] Windows：守护看管的 Codex 后端回环转发 + macOS 只读重连诊断（`docs/codex-relay.md`、`mac/Mac-Codex-check.sh`）
 - [ ] 延迟页改成最近 100 次探测的曲线，而不是一个数
 
 ## License

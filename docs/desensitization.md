@@ -64,6 +64,10 @@ Deliberate exceptions, both harmless and documented:
   `AI 站点强制代理`) — labels and port numbers, no host, no credential. They are in the panel
   drawing on purpose: a table with `node-1 / node-2` would not show what the UI actually looks
   like.
+- **Loopback relay endpoints** (`127.79.17.1`–`127.79.17.6`, `127.0.0.1:10809/10810`) and the
+  public service names they forward — these are the implementation of 1.7.0 voice and 1.9.0
+  Codex relays, not a server address. The relay configs contain no upstream endpoint, account
+  or secret: only the local listener, the public name and the local proxy port.
 
 ## What a Release asset contains
 
@@ -96,3 +100,18 @@ Local paths (`~/Documents/...`) are replaced with repository-relative ones.
 The v10 server snapshot (`mac/system/linux/`) is parameters and scripts only — kernel module name,
 sysctl values, the original CUBIC line, and a rollback shell script. It contains no login
 credentials, no client configuration and no private keys.
+
+## Codex relay notes (1.9.0)
+
+`docs/codex-relay.md` and the original Chinese field record `docs/codex-sync-2026-12-30.zh-CN.md`
+name only public service domains (`chatgpt.com`, the two `codex-cloud-*.chatgpt.com` backends),
+loopback endpoints, local ports and generic environment-variable paths such as `%APPDATA%`.
+They carry no account ID, host ID, token, chat text, private path or exit address. The raw
+record's references to the maintainer's resident watchdog, its backup and HTTP port `10809`
+describe that installed edition and are marked as such at the top of the file; shipped configs
+here use `127.0.0.1:10810`, so their SHA-256 pins are repository-specific.
+
+`mac/Mac-Codex-check.sh` is designed to print only counts and timings. It matches seven fixed
+failure signatures in local logs and never echoes the matching lines, host IDs, proxy
+credentials or conversation content. `sync-setup.ps1 -TestOnly` operates on an in-memory
+sample string and never reads or writes the real `hosts` file.
