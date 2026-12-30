@@ -22,8 +22,8 @@ and changing OS means learning a second program.
 **Xary is the opposite bet.** One core, two thin shells, and the routing table kept as a plain
 file you can read, diff, and commit:
 
-- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel. An **opt-in local ChatGPT Relay** (2.0.0) lets apps that bypass the system proxy reach the local core without installing a certificate.
-- **Windows** — a portable folder with **one unified entry**: `一键部署.cmd` validates runtime/config/ports, starts the routes and relays, and writes only marked `hosts` lines and the system proxy. Preview with `部署前检查.cmd`, inspect with `连接检查.cmd`, undo with `一键还原.cmd`. No installer, MSI, TUN adapter or .NET runtime.
+- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel. An **opt-in local ChatGPT Relay** (2.0.0) lets apps that bypass the system proxy reach the local core without installing a certificate. For the allowed WebSocket node, the generator can test Cloudflare edge candidates instead of trusting the first DNS answer.
+- **Windows** — a portable folder with **one unified entry**: `一键部署.cmd` validates runtime/config/ports, starts the routes and relays, and writes only marked `hosts` lines and the system proxy. Preview with `部署前检查.cmd`, inspect with `连接检查.cmd`, re-test the Cloudflare backup edge with `刷新CF入口.cmd`, undo with `一键还原.cmd`. No installer, MSI, TUN adapter or .NET runtime.
 - **Both** — the same node JSON shape, the same origin-based routing table, the same `socks5 :10809 / http :10810` ports.
 
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
@@ -60,7 +60,8 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
 | Codex relay (1.9.0) | read-only reconnect diagnostic: `mac/Mac-Codex-check.sh` | watchdog-supervised loopback relays for two Codex backend names (`docs/codex-relay.md`) |
-| Unified Windows setup (2.0.0) | — | one plan/check/status/undo flow for six configs, four kernel roles, nine loopback listeners (`docs/win-unified-setup.md`) |
+| Unified Windows setup (2.0.0+) | — | one plan/check/status/undo flow for seven configs, four kernel roles, nine loopback listeners (`docs/win-unified-setup.md`) |
+| Adaptive Cloudflare edge (2.1.0) | optional: probe cached/DNS/seed edge IPs, verify TLS+WS, keep the fastest working one for the WS preset | parallel candidate probing, full-route validation in small batches, cache/DNS fallback and refresh on network change or one click (`docs/cf-edge.md`) |
 | ChatGPT Relay (2.0.0) | opt-in, locally signed Apple-silicon relay for `chatgpt.com:443`; separate pause/resume/uninstall (`docs/xary-relay.md`) | — |
 | Server-side BBR (1.8.0) | optional, Linux only — rollback kit in `mac/system/linux/` (`docs/network-2026-12-19.zh-CN.md`) | same |
 | Binaries in git | no — Release asset | no — Release asset |
@@ -114,21 +115,25 @@ and does not modify ChatGPT. State machine, limits and the one measured session:
 
 ### Windows
 
-Since 2.0.0 the Windows package has a flat, portable layout. Keep it extracted as one folder:
+Since 2.1.0 the Windows package keeps five launchers at the root and a self-contained `win\`
+runtime beside them. Extract the whole archive; do not pull one `.cmd` out of the folder or
+flatten `win\` into the root.
 
 ```text
-Xary-win\
-├─ 一键部署.cmd        install / repair: validate, start, verify, then enable proxy
+Xary-2.1.0\
 ├─ 部署前检查.cmd      read-only preflight: payload, engine, configs, roles, listeners, hosts
+├─ 一键部署.cmd        install / repair: validate, save a plan, start, verify, enable proxy
 ├─ 连接检查.cmd        read-only status: proxy, exit IP/colo and node health
+├─ 刷新CF入口.cmd      re-test Cloudflare candidates on demand; update the backup runtime
 ├─ 一键还原.cmd        undo what this deployment created; keep unrelated settings
-├─ xary-setup.ps1      the implementation; xary-hosts.ps1 is its elevated hosts helper
-├─ auto-switch.ps1     watchdog, auto-route and loopback-relay supervision
-├─ client-tcp443.json · client-tcp.json · client-cf.json
-├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
-├─ geoip.dat · geosite.dat      pinned rule data
-├─ v2rayN\bin\xray\xray.exe     pinned engine only (no GUI)
-├─ rules\ · deploy.json · docs\ · LICENSE · CHANGELOG.md · VERSION
+├─ win\
+│  ├─ xary-setup.ps1 · xary-hosts.ps1 · cf-edge.ps1 · auto-switch.ps1   implementation + watchdog
+│  ├─ client-tcp443.json · client-tcp.json · client-cf.json              route candidates
+│  ├─ cf-runtime\client-cf.json · cf-edge.json · cf-seeds.json           verified copy, cache, seeds
+│  ├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
+│  ├─ geoip.dat · geosite.dat · rules\ · v2rayN\bin\xray\xray.exe       pin data, engine only
+│  └─ deploy.json · make-config.ps1 · node.example.json · *.ps1 · *.cmd  implementation and payload
+├─ docs\ · assets\ · README.md · README.zh-CN.md · LICENSE · CHANGELOG.md · VERSION
 ```
 
 **Public Release assets are sanitized review bundles, not ready-to-run installers.** The Windows
@@ -136,12 +141,13 @@ Xary-win\
 to deploy. To build your own full package, supply your own node credentials and regenerate the
 manifest and pins for your build. Never upload that full package.
 
-The public Windows zip keeps the scripts, pinned engine and rule data needed to review the layout. It omits the optional v2rayN GUI, GUI runtime state and the stale `app/` duplicate; the private full build remains the only installable package.
+The public Windows zip keeps the scripts, pinned engine and rule data needed to review the layout. It omits the optional v2rayN GUI, GUI runtime state, the stale `app/` duplicate and `auto-pin.json`; the private full build remains the only installable package. The repository organizes the same scripts under `win/scripts`, presets under `win/presets` and launchers under `win/launchers`; inside the Release archive they sit flat in `win\` where the launchers expect them.
 
 On a private full build, sign out of other proxies and pick one front end. For a first deployment,
 double-click `部署前检查.cmd`, then `一键部署.cmd` (accept the UAC prompt for the marked `hosts`
-entries). Use `一键还原.cmd` to roll back the first deployment of this version. The older voice,
-sync and per-function entries remain compatibility aliases; they do not bypass the unified plan.
+entries). Use `一键还原.cmd` to roll back the first deployment of this version. `刷新CF入口.cmd`
+only re-tests the Cloudflare backup and does not switch a healthy primary. The older voice, sync
+and per-function entries remain compatibility aliases; they do not bypass the unified plan.
 
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
@@ -263,16 +269,17 @@ slow or blank. This is a reachability repair, not a guarantee for remote session
 or voice. Architecture, commands and the full evidence table: [docs/codex-relay.md](docs/codex-relay.md)
 (original Chinese field record: [docs/codex-sync-2026-12-30.zh-CN.md](docs/codex-sync-2026-12-30.zh-CN.md)).
 
-## Windows unified setup (2.0.0)
+## Windows unified setup (2.0.0, extended in 2.1.0)
 
-Version 2.0.0 replaces the loose collection of launch scripts with a single planned deployment.
-It still needs no installer service: PowerShell 5.1, bundled `xray.exe`, `curl.exe` and CIM are
-enough. The setup records a plan in `%APPDATA%\dsh-proxy\xary-unified-30b.json` before changing
-anything, so undo can distinguish what it created from what was already there.
+Version 2.0.0 replaced the loose collection of launch scripts with a single planned deployment;
+2.1.0 adds Cloudflare edge selection and on-demand refresh to the same plan. It still needs no
+installer service: PowerShell 5.1, bundled `xray.exe`, `curl.exe` and CIM are enough. The setup
+records a plan in `%APPDATA%\dsh-proxy\xary-unified-30c.json` before changing anything, so undo
+can distinguish what it created from what was already there.
 
 - **One core, several jobs.** It starts the selected Xary route, plus the existing voice, durable
   Codex and executor loopback relays. Each is started only if its exact mapping, port and pinned
-  SHA-256 match. Six client configurations pass `xray run -test` before launch.
+  SHA-256 match. Seven client configurations pass `xray run -test` before launch.
 - **Small, reversible surface.** The system proxy points at `127.0.0.1:10809` with explicit
   loopback/LAN bypasses. `hosts` changes are confined to uniquely marked lines with a dated backup;
   unrelated entries and startup items are preserved; protected existing settings are refused
@@ -288,6 +295,35 @@ The public bundle is sanitized and deliberately refuses installation. Architectu
 file/role table, rollback contract and what was — and was not — tested are in
 [`docs/win-unified-setup.md`](docs/win-unified-setup.md). The older protocol walkthroughs remain
 useful background for their individual relays.
+
+## Adaptive Cloudflare edge on Windows (2.1.0)
+
+A WebSocket backup is only useful if its edge actually answers from the network you are on now.
+The `LA-CF-WS` preset previously used whichever Cloudflare address DNS returned first. 2.1.0
+keeps the other routes unchanged and makes only that preset test its edges:
+
+1. Build a deduplicated, public-IPv4-only candidate list: last verified cache entry, current DNS
+   answers, then the shipped seed addresses (at most 14).
+2. Probe TCP, TLS certificate/hostname and a WebSocket `101 Switching Protocols` with the
+   expected `Sec-WebSocket-Accept` — in parallel, without disabling certificate validation.
+3. Handshake winners are tried in ascending latency by the real bundled engine, at most three
+   candidates per batch and only while the bounded time budget lasts. A candidate must carry a
+   complete ChatGPT home-page download plus the small API and egress checks; a bare handshake or
+   an error-page status is not enough.
+4. Persist the first fully verified entry in `cf-edge.json` and the generated runtime in
+   `cf-runtime\client-cf.json`; keep the previous verified pair if every candidate fails.
+   If no pinned candidate passes, the selector tries ordinary DNS through the same full checks.
+
+The generated runtime keeps the original host, SNI and path and adds three outbound roles:
+main `chatgpt.com` uses an unmuxed connection, its backend/executor/`ws` names use the regular
+`proxy`, and the remaining ChatGPT subdomains use `chatgpt-cf` with mux concurrency 4. The
+watchdog re-tests on a network-interface/address/gateway change (in memory only, 180 s cooldown,
+15 min retry after failure), and `刷新CF入口.cmd` forces it by hand. A healthy primary is never
+replaced just because refresh ran.
+
+Details, rollback, the sanitized-cache rule and the difference between field reports and checks
+run in this repository: [`docs/cf-edge.md`](docs/cf-edge.md) ·
+[`docs/windows-cf-2026-12-30-c.zh-CN.md`](docs/windows-cf-2026-12-30-c.zh-CN.md).
 
 ## ChatGPT Relay on macOS (2.0.0, opt-in)
 
@@ -306,7 +342,7 @@ This is an administrator-authorized optional component: read
 [`docs/xary-relay.md`](docs/xary-relay.md) before installing.
 
 ```bash
-cd ~/Downloads/Xary-mac-2.0.0                       # extracted release
+cd ~/Downloads/Xary-mac-2.1.0                       # extracted release
 cd system/relay
 shasum -a 256 -c relay-manifest.txt                 # verify included components
 01-Install.command   # follow authorization; installs a system LaunchDaemon
@@ -456,20 +492,23 @@ If you only ever publish the good run, the next person with a broken path has no
 xary/
 ├─ mac/
 │  ├─ source/        main.swift · Sync.swift · pathcheck.py · bench_node.py · bench_gpt.py
-│  ├─ runtime/       make-config.py · panel/{server.py,index.html} · *.json · *.sh
+│  ├─ runtime/       make-config.py (optional WS edge selection) · panel/{server.py,index.html} · *.json · *.sh
 │  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist · local.xary.proxy-sync.plist (LaunchAgents)
 │  │                 install-sync.sh · check-gpt.command · rollback-sync.command
 │  │                 linux/ — BBR drop-ins · original.conf · revert.sh (server-side, optional)
+│  │                 rollback/ — older generators kept for standalone config rollback (v10 and v11)
 │  ├─ Mac-Codex-check.sh   read-only client-log / HTTPS diagnostic for macOS
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
-│  ├─ scripts/       *.bat (GBK) · make-config.ps1 · switch-proxy.ps1 · auto-switch.ps1 · auto-nodes.json
-│  │                 voice-setup.ps1 · voice-pki.ps1 · voice-hosts.ps1 · skydive-relay.json · *.cmd
-│  │                 sync-setup.ps1 · sync-hosts.ps1 · codex-executor-relay.json · durable-relay.json
-│  │                 启用同步转发.cmd · 还原同步转发.cmd
+│  ├─ scripts/       xary-setup.ps1 · xary-hosts.ps1 · cf-edge.ps1 · auto-switch.ps1 · make-config.ps1
+│  │                 switch-proxy.ps1 · start-proxy.ps1 · voice-*.ps1 · sync-*.ps1 · *.cmd / *.bat
 │  ├─ presets/       client-tcp443.json · client-tcp.json · client-cf.json — candidates the switcher rotates through
+│  │                 cf-seeds.json · cf-edge.json · cf-runtime/client-cf.json — edge pool, cache, verified copy
+│  │                 skydive-relay.json · durable-relay.json · codex-executor-relay.json
+│  ├─ launchers/     部署前检查.cmd · 一键部署.cmd · 连接检查.cmd · 刷新CF入口.cmd · 一键还原.cmd
 │  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
 │  └─ rules/         rules.yaml · rules.json   (policies/ for the v2rayN form)
+├─ tests/            unittest suite for the macOS generator's edge selection (injected probes, no network)
 ├─ docs/
 │  ├─ architecture.md
 │  ├─ routing.md
@@ -479,7 +518,7 @@ xary/
 │  ├─ desensitization.md
 │  ├─ chatgpt-env-sync.md
 │  ├─ win-voice-network.md
-│  ├─ codex-relay.md · codex-sync-2026-12-30.zh-CN.md
+│  ├─ codex-relay.md · codex-sync-2026-12-30.zh-CN.md · cf-edge.md · windows-cf-2026-12-30-c.zh-CN.md
 │  ├─ network-2026-12-19.zh-CN.md
 │  ├─ xary-session.md
 │  └─ session-log.zh-CN.md
@@ -529,6 +568,8 @@ that produced zero hits.
       (`mac/system/linux/`, `docs/network-2026-12-19.zh-CN.md`)
 - [x] Windows: watchdog-supervised Codex backend relays and a read-only Mac reconnect check
       (`docs/codex-relay.md`, `mac/Mac-Codex-check.sh`)
+- [x] Adaptive Cloudflare edge for the WebSocket backup: TLS/WS probing, full-route acceptance,
+      cached verified runtime, DNS fallback and one-click refresh (`docs/cf-edge.md`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

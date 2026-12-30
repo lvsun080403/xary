@@ -96,6 +96,17 @@ toggle silently stops working. `make-config.py` writes `rules-active.json` after
 panel renders *that* — so the UI always shows what the core is actually running, including the
 counts, which is the cheapest possible sanity check after an edit.
 
+## One preset chooses its own edge
+
+Since 2.1.0 the `LA-CF-WS` WebSocket preset is the one route whose pinned address is a measured
+choice rather than a constant. When the generated mode is `rule`, the node is that allowed WS
+node and an edge has been selected, `make-config.py` adds `chatgpt-remote`, `chatgpt-cf` and three
+rules ahead of the generic proxy-domain rule: full `chatgpt.com` is unmuxed; the Codex
+backend/executor and `ws` names stay on the original `proxy`; other ChatGPT subdomains use the
+muxed edge. The original rules retain their order after that block. Without an edge (direct mode,
+another node, or no successful candidate) the config is the old one with the DNS address.
+The probe, acceptance checks and cache are documented in [`cf-edge.md`](cf-edge.md).
+
 ## Four files, one table — still
 
 - `win/rules/rules.yaml` — annotated, for humans; the reason each rule exists is in the comments

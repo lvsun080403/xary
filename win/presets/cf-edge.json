@@ -1,0 +1,11 @@
+{
+  "host": "example.com",
+  "ip": "198.51.100.30",
+  "latency": null,
+  "tested": 0,
+  "ok": 0,
+  "ts": 0,
+  "proxyVerified": false,
+  "template": "f836af491afd1e64cd32b3d40b9ace04a5bda236d895d68ac53c46d4f47b816b",
+  "config": "343ffcc3f27b64dba9b80edfc2d409568d539bffaf66b7390df85d888354795a"
+}

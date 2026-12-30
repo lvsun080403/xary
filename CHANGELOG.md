@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.1.0 — 2026-12-30
+
+### Added — adaptive Cloudflare edge (Windows + macOS generator)
+- Windows `cf-edge.ps1`: public-IPv4 candidate pool from verified cache, DNS and twelve seeds
+  (deduplicated, max 14); parallel TCP/TLS/WebSocket handshake checks with normal certificate
+  validation; real-engine route acceptance in latency order, three candidates per batch within a
+  70 s budget. A complete ChatGPT page download is required; API error codes alone do not pass.
+- `cf-edge.json` stores measured metadata and template/config SHA-256; the verified generated
+  config lives in `cf-runtime/client-cf.json`. Exhausted candidates try DNS through the same
+  acceptance checks; total failure preserves the last verified runtime. Cache from another host,
+  wrong template or edited runtime is rejected.
+- Generated runtime adds an unmuxed `chatgpt-remote` outbound for the main domain and muxed
+  `chatgpt-cf` (concurrency 4) for other subdomains, keeping backend/executor/`ws` on the regular
+  proxy. Other routes and REALITY are unchanged.
+- Windows watchdog re-tests after an in-memory interface/address/gateway change (180 s cooldown,
+  15 min retry after failure) and supports `刷新CF入口.cmd` on demand. Healthy primary nodes are
+  not replaced by a refresh.
+
+### Changed
+- `win/scripts/xary-setup.ps1`: seven configurations, updated pinned payload manifest, fifth root
+  launcher `刷新CF入口.cmd`, plan file `xary-unified-30c.json`, compatible upgrade/rollback.
+- Windows package uses the canonical nested layout: five launchers at root and the runtime under
+  `win\`. Repository copies live in `win/scripts`, `win/presets` and `win/launchers`.
+- `mac/runtime/make-config.py`: optional WS edge selection with injectable DNS/WS probes, atomic
+  metadata cache, verified TLS handshake, fastest-passing address, old DNS fallback on failure.
+  Regular REALITY/hysteria2 nodes, direct mode and routing toggles keep existing behaviour.
+- `mac/system/rollback/v11/make-config.py` (and the earlier rollback copy) are kept for a
+  standalone generator rollback in a separate extracted copy; see `docs/cf-edge.md`.
+- New `tests/test_make_config.py`; CI also runs the unittest suite. Docs `cf-edge.md`, routing,
+  Windows setup and sanitization notes updated; `VERSION` = `2.1.0`.
+
+### Evidence boundary
+- Repository checks: injected unit tests, PowerShell AST parsing, manifest/hash and packaging
+  verification. No live tunnel was run here. Upstream reports one bounded Windows field round
+  (14 candidates, six handshakes, selected edge 2.172 s handshake and complete HTTP 200 page
+  3.127 s) and isolated refresh/rollback simulations; see `docs/cf-edge.md` for numbers and
+  limits. Public bundles remain sanitized and `installable: false`.
+
 ## 2.0.0 — 2026-12-30
 
 Two platform-level updates plus a companion project: an opt-in local ChatGPT Relay for macOS,

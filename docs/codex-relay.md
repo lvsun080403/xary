@@ -7,8 +7,8 @@ variables or the voice relay.
 
 | Loopback endpoint | Name the client resolves | Shipped config | Role |
 |---|---|---|---|
-| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `win/scripts/durable-relay.json` | reference copy of an earlier background relay; **not installed** by `sync-setup.ps1` |
-| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `win/scripts/codex-executor-relay.json` | executor relay added in 1.9.0; managed by `sync-setup.ps1` |
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `win/presets/durable-relay.json` | reference copy of an earlier background relay; **not installed** by `sync-setup.ps1` |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `win/presets/codex-executor-relay.json` | executor relay added in 1.9.0; managed by `sync-setup.ps1` |
 
 Both are Xray `dokodemo-door` listeners on loopback. They turn the accepted TCP stream around
 through the local **HTTP** inbound on `127.0.0.1:10810` and let the existing routing table
@@ -25,8 +25,8 @@ public certificates itself. These relays only change how a TCP connection reache
 | File | Purpose |
 |---|---|
 | `win/scripts/auto-switch.ps1` | `-Watch` now calls `Start-CodexRelays` before `Start-SkydiveRelay` and the health `Tick`. The single-instance mutex is unchanged. |
-| `win/scripts/codex-executor-relay.json` | Executor relay, `127.79.17.6:443` → local HTTP `10810`. SHA-256 `153B6031…6A645692C43`. |
-| `win/scripts/durable-relay.json` | Reference config for the older backend relay, `127.79.17.5:443`. SHA-256 `1D0CDBEF…2EEE689B0`. |
+| `win/presets/codex-executor-relay.json` | Executor relay, `127.79.17.6:443` → local HTTP `10810`. SHA-256 `153B6031…6A645692C43`. |
+| `win/presets/durable-relay.json` | Reference config for the older backend relay, `127.79.17.5:443`. SHA-256 `1D0CDBEF…2EEE689B0`. |
 | `win/scripts/sync-hosts.ps1` | Elevated hosts helper: backs up the file, then adds or removes only the block carrying marker `Xary-Codex-Executor-20261230`. |
 | `win/scripts/sync-setup.ps1` | Portable installer / `-Undo` / `-TestOnly` for the executor relay. |
 | `win/scripts/启用同步转发.cmd`, `还原同步转发.cmd` | Double-click wrappers for install and undo. Keep them beside `sync-setup.ps1`. |

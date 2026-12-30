@@ -8,6 +8,7 @@
 #   .\auto-switch.ps1 -Unpin             解除锁定
 param(
   [switch]$Status,
+  [switch]$RefreshEdge,
   [switch]$Once,
   [switch]$Watch,
   [ValidateSet("cf","tcp","tcp443","")][string]$Force="",
@@ -40,8 +41,63 @@ function Log($msg){
   if(-not $Watch){ Write-Host $line }
 }
 
+function Get-XaryNodePath($name){
+ $normal=Join-Path $Dir $name
+ if($name -ne 'client-cf.json'){return $normal}
+ try{
+  $meta=[IO.File]::ReadAllText((Join-Path $Dir 'cf-edge.json'))|ConvertFrom-Json
+  $runtime=Join-Path $Dir 'cf-runtime\client-cf.json'
+  if($meta.proxyVerified -and (Get-FileHash -LiteralPath $normal -ErrorAction Stop).Hash -eq $meta.template -and (Get-FileHash -LiteralPath $runtime -ErrorAction Stop).Hash -eq $meta.config){return $runtime}
+ }catch{}
+ return $normal
+}
+function Invoke-XaryEdgeCheck([switch]$Manual){
+ if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){return $false}
+ $ok=$false
+ $m=[Threading.Mutex]::new($false,'Local\XaryCfRefresh30c')
+ try{
+  try{$ok=$m.WaitOne(0)}catch [Threading.AbandonedMutexException]{$ok=$true}
+  if(!$ok){return $false}
+  $lib=Join-Path $Dir 'cf-edge.ps1'
+  if((Get-FileHash -LiteralPath $lib -ErrorAction Stop).Hash -ne 'bcb91c506a0ffdc26c5e68380116961e24e86e6900e03e5f147933417470b1ac'){throw 'CF module checksum'}
+  if((Get-FileHash -LiteralPath (Join-Path $Dir 'cf-seeds.json') -ErrorAction Stop).Hash -ne '8b2f4845aa07c66f160717ca08ec6c28470f6b1a9a6a77e7df8262a3185a0c48'){throw 'CF seed checksum'}
+  . $lib
+  $res=Update-XaryEdge $Dir $Dir
+  Log ("CF tested={0} ws={1} tried={2} verified={3} latency_ms={4}" -f $res.tested,$res.passed,$res.attempts,$res.ready,$res.ms)
+  if($Manual -and $res.probe){Write-Host ("ChatGPT {0} / Work {1} / Executor {2} / Mux {3} / egress {4}" -f $res.probe.home,$res.probe.work,$res.probe.env,$res.probe.mux,$res.probe.exitOK)}
+  return [bool]$res.ready
+ }catch{Log 'CF verification interrupted; retained last known profile';return $false}
+ finally{if($ok){$m.ReleaseMutex()};$m.Dispose()}
+}
+function Get-XaryNetworkStamp {
+ # In memory only. No Wi-Fi control, SSID, connection names or persisted network identifiers.
+ $tokens=@()
+ foreach($ni in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+  if($ni.OperationalStatus -ne 'Up' -or $ni.NetworkInterfaceType -eq 'Loopback'){continue}
+  $prop=$ni.GetIPProperties()
+  $gw=@($prop.GatewayAddresses|Where-Object {$_.Address.AddressFamily -eq 'InterNetwork'})
+  if(!$gw.Count){continue}
+  $v4=@($prop.UnicastAddresses|Where-Object {$_.Address.AddressFamily -eq 'InterNetwork'})
+  $tokens+=($ni.Id+'-'+($gw.Address.IPAddressToString -join ',')+'-'+($v4.Address.IPAddressToString -join ','))
+ }
+ return (($tokens|Sort-Object) -join '|')
+}
+function Test-XaryNetworkChange {
+ $stamp=Get-XaryNetworkStamp
+ if(!$stamp){$script:WasOffline=$true;return}
+ $changed=($stamp -ne $script:NetworkStamp -or $script:WasOffline)
+ if($changed){$script:PendingRefresh=$true}
+ $script:NetworkStamp=$stamp
+ $script:WasOffline=$false
+ $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+ if(!$script:PendingRefresh -or $now -lt $script:NextRefresh){return}
+ $script:PendingRefresh=$false
+ $script:NextRefresh=$now+180
+ if(!(Invoke-XaryEdgeCheck)){$script:PendingRefresh=$true;$script:NextRefresh=$now+900}
+}
+
 function Get-NodeConf([string]$cfgName){
-  $p = Join-Path $Dir $cfgName
+  $p = Get-XaryNodePath $cfgName
   if(-not (Test-Path $p)){ return $null }
   try { $j = Get-Content $p -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
   $ob = $j.outbounds | Where-Object { $_.protocol -eq "vless" } | Select-Object -First 1
@@ -85,7 +141,10 @@ function Test-Alternate($node){
   # A separate loopback listener tests both destinations before any switch.
   $probe=$null
   try {
-    $config=Get-Content (Join-Path $Dir $node.cfg) -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if($node.id -eq 'cf'){
+      if(!(Invoke-XaryEdgeCheck)){return $false}
+    }
+    $config=Get-Content -LiteralPath (Get-XaryNodePath $node.cfg) -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     if($config.inbounds.Count -ne 1 -or $config.inbounds[0].protocol -ne "http"){return $false}
     $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     try { $sock.Start(); $temporaryPort=$sock.LocalEndpoint.Port } finally { $sock.Stop() }
@@ -136,7 +195,7 @@ function Start-Node([string]$id){
   $node = $Nodes | Where-Object { $_.id -eq $id }
   if(-not $node){ return $false }
   if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){Log "v2rayN 正在运行，暂停启动";return $false}
-  $cfg = Join-Path $Dir $node.cfg
+  $cfg = Get-XaryNodePath $node.cfg
   if(-not (Test-Path $cfg)){ Log "缺少配置 $($node.cfg)"; return $false }
   $busy=Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
   if($busy -and !(Get-CurrentCfg)){Log "端口已被其他程序使用，跳过";return $false}
@@ -225,10 +284,11 @@ function Tick(){
   if(!$cur){
     $target=if($pin){$pin}else{"tcp"}
     Log "代理未运行，尝试恢复 $target"
+    if($target -eq 'cf'){$null=Invoke-XaryEdgeCheck}
     Start-Node $target | Out-Null
     return
   }
-  if($pin){return}
+  if($pin -and $pin -ne 'cf'){return}
   $tt=Test-Health
   if($null -eq $tt){
     Start-Sleep -Seconds 3
@@ -245,6 +305,14 @@ function Tick(){
   $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   if($now-[double]$st.lastSwitch -lt 180){return}
   $st.lastSwitch=$now;Save-State $st
+  if($cur -eq 'cf'){
+    if((Invoke-XaryEdgeCheck) -and (Get-CurrentCfg) -eq 'cf' -and (Get-Pin) -eq $pin){
+      $again=Test-Health
+      if($null -ne $again){$st.fail=0;Save-State $st;return}
+      if(Start-Node 'cf'){$st.fail=0;Save-State $st;return}
+    }
+  }
+  if($pin){return}
   foreach($n in ($Nodes | Where-Object id -ne $cur | Sort-Object rank -Descending)){
     if(!(Test-Alternate $n)){Log "备用 $($n.id) 不可用，未动主进程";continue}
     if((Get-Pin) -or (Get-CurrentCfg) -ne $cur){return}
@@ -309,6 +377,10 @@ function Start-CodexRelays {
 
 
 # ── 入口
+if($RefreshEdge){
+  if(!(Invoke-XaryEdgeCheck -Manual)){Write-Warning '没有通过完整验证的新入口，保留原配置';exit 2}
+  return
+}
 if($Status){ Show-Status; return }
 if($Unpin){ if(Test-Path $NodeF){ Remove-Item $NodeF -Force }; Log "已解除锁定"; return }
 if($Pin){
@@ -316,6 +388,7 @@ if($Pin){
   Log ("已锁定 {0}" -f ($Nodes|Where-Object{$_.id -eq $Pin}).name)
   return
 }
+if($Force -eq 'cf' -and !(Invoke-XaryEdgeCheck -Manual)){Write-Warning 'CF 未通过验证，保留现有节点。';return}
 if($Force){
   Log ("强制切换 → {0}" -f ($Nodes|Where-Object{$_.id -eq $Force}).name)
   if(Start-Node $Force){ Start-Sleep -Seconds 1; $t=Test-Health
@@ -327,7 +400,17 @@ if($Watch){
   $mutex = New-Object System.Threading.Mutex($false, 'Local\XaryAutoSwitchWatch', [ref]$created)
   if(-not $created){ Log "已有守护实例在运行，本实例退出"; return }
   Log ("GPT 守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval,$FailTT)
-  while($true){ if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){Start-Sleep -Seconds $Interval;continue}; try { Start-CodexRelays } catch { Log "Codex relay check failed" }; try { Start-SkydiveRelay } catch { Log "Skydive relay check failed" }; try { Tick } catch { Log ("异常: " + $_.Exception.Message) }; Start-Sleep -Seconds $Interval }
+  $script:NetworkStamp=Get-XaryNetworkStamp
+  $script:NextRefresh=0
+  $script:WasOffline=$false
+  $script:PendingRefresh=$false
+  try{
+   $saved=[IO.File]::ReadAllText((Join-Path $Dir 'cf-edge.json'))|ConvertFrom-Json
+   $script:PendingRefresh=([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$saved.ts -gt 21600)
+  }catch{$script:PendingRefresh=$true}
+  while($true){ if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){Start-Sleep -Seconds $Interval;continue}; try { Start-CodexRelays } catch { Log "Codex relay check failed" }; try { Start-SkydiveRelay } catch { Log "Skydive relay check failed" }; try { Tick } catch { Log ("异常: " + $_.Exception.Message) };
+    try{Test-XaryNetworkChange}catch{Log 'Network change check skipped'}
+    Start-Sleep -Seconds $Interval }
 }
 if($Once){ Tick; return }
 Show-Status

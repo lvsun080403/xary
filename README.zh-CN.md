@@ -17,7 +17,8 @@
 **Xary 把「内核、外壳、分流表」拆成三件互不绑定的东西。**
 
 同一份节点描述、同一张按归属地判断的分流表、同一组本地端口（socks5 `10809` / http `10810`），
-macOS 用原生 AppKit 外壳带一块本地面板，Windows 用一个 PowerShell 5.1 统一部署入口。
+macOS 用原生 AppKit 外壳带一块本地面板，Windows 用一个 PowerShell 5.1 统一部署入口；
+WebSocket 备用线路会实测 Cloudflare 入口，而不是拿到哪个 DNS 答案就用哪个。
 换系统不用重新学一套配置，改一条规则不用重装整个客户端。
 
 - 没有账号，没有订阅链接，没有遥测，仓库里没有任何一个可用节点。
@@ -60,7 +61,8 @@ macOS 用原生 AppKit 外壳带一块本地面板，Windows 用一个 PowerShel
 | 本机 ChatGPT Relay（2.0.0） | 可选、本地签名的 Apple silicon 中继，只把 `chatgpt.com:443` 引到回环；独立的暂停/恢复/卸载流程（`docs/xary-relay.md`） | — |
 | 语音网络（1.7.0） | — | 回环 HTTPS 转发 + 四条精确 `hosts` + 证书状态分流规则（`docs/win-voice-network.md`） |
 | Codex 中继（1.9.0） | 只读重连诊断 `mac/Mac-Codex-check.sh` | 守护看管的两个回环转发，对应 Codex 的两个后端域名（`docs/codex-relay.md`） |
-| 统一 Windows 部署（2.0.0） | — | 一个计划/检查/状态/还原流程，管理六份配置、四种内核角色、九个回环监听（`docs/win-unified-setup.md`） |
+| 统一 Windows 部署（2.0.0，2.1.0 扩展） | — | 一个计划/检查/状态/还原流程，管理七份配置、四种内核角色、九个回环监听（`docs/win-unified-setup.md`） |
+| 自适应 Cloudflare 入口（2.1.0） | 可选：为允许的 WS 节点探测缓存/DNS/种子入口，验证 TLS+WS，选最快可用地址 | 并行握手探测、小批真实线路验收、缓存/DNS 回退、网络变化或一键刷新（`docs/cf-edge.md`） |
 | 服务器侧 BBR（1.8.0） | 可选，仅 Linux —— `mac/system/linux/` 回滚套件（`docs/network-2026-12-19.zh-CN.md`） | 同左 |
 | 安装（2.0.0） | 拖进 `~/Applications`，清一次 quarantine；中继另走授权安装 | 解压到固定文件夹，统一入口；无需 MSI、服务、TUN 或管理员常驻 |
 
@@ -114,39 +116,44 @@ system/rollback-sync.command      # 撤销服务并归档
 
 ### Windows
 
-2.0.0 起 Windows 包是扁平目录，解压后整体保留，不要只拷某一个脚本。四个根目录入口：
+2.1.0 起 Windows 包在根目录保留五个启动器，旁边是自包含的 `win\` 运行时。请整包解压，
+不要只拷某一个 `.cmd`，也不要把 `win\` 里的文件摊平到根目录。
 
 ```text
-Xary-win\
-├─ 一键部署.cmd       校验、写入部署记录、启动内核/中继、检查端口、再开系统代理
+Xary-2.1.0\
 ├─ 部署前检查.cmd     只读预检：原始文件哈希、xray -test、运行角色、端口与 hosts
+├─ 一键部署.cmd       校验、保存部署记录、启动内核/中继、检查端口、再开系统代理
 ├─ 连接检查.cmd       只读状态：系统代理、出口 IP/Cloudflare 节点、节点健康
+├─ 刷新CF入口.cmd     按需重测 Cloudflare 候选，更新已验证的备用运行副本
 ├─ 一键还原.cmd       只撤销本次统一部署创建的内容，保留无关设置
-├─ xary-setup.ps1     实现主体；xary-hosts.ps1 是提权写入标记 hosts 的助手
-├─ auto-switch.ps1    守护：自动选路 + 按精确映射/端口/哈希看管回环转发
-├─ client-tcp443.json · client-tcp.json · client-cf.json
-├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
-├─ geoip.dat · geosite.dat      固定版本的规则数据
-├─ v2rayN\bin\xray\xray.exe     固定版本的内核（不含 GUI）
-├─ rules\ · deploy.json · docs\ · LICENSE · CHANGELOG.md · VERSION
+├─ win\
+│  ├─ xary-setup.ps1 · xary-hosts.ps1 · cf-edge.ps1 · auto-switch.ps1   部署实现与守护
+│  ├─ client-tcp443.json · client-tcp.json · client-cf.json              主路由候选
+│  ├─ cf-runtime\client-cf.json · cf-edge.json · cf-seeds.json           已验证副本、缓存、种子
+│  ├─ skydive-relay.json · durable-relay.json · codex-executor-relay.json
+│  ├─ geoip.dat · geosite.dat · rules\ · v2rayN\bin\xray\xray.exe       规则数据与固定内核
+│  └─ deploy.json · make-config.ps1 · node.example.json · *.ps1 · *.cmd  清单与其余脚本
+├─ docs\ · assets\ · README.md · README.zh-CN.md · LICENSE · CHANGELOG.md · VERSION
 ```
 
 **公开 Release 是去敏审阅包，不是可直接安装的成品。** Windows 的 `deploy.json` 写明
 `installable: false`，`xary-setup.ps1` 还钉住清单原始字节的摘要，因此会明确拒绝部署。要自用，
 请在自己的私有完整构建里填入节点凭据、重新生成清单和钉值；**不要把完整包上传**。
 
-公开的 Windows 压缩包保留审阅布局所需的脚本、固定版本内核与规则数据；可选的 v2rayN GUI、GUI 运行状态和过时的 `app/` 副本不随包发布，能直接安装的仍只有维护者私有完整构建。
+公开的 Windows 压缩包保留审阅布局所需的脚本、固定版本内核与规则数据；可选的 v2rayN GUI、GUI 运行状态、过时的 `app/` 副本和 `auto-pin.json` 不随包发布，能直接安装的仍只有维护者私有完整构建。仓库按 `win/scripts`、`win/presets`、`win/launchers` 分类；Release 解压后平铺在 `win\`，才是启动器寻找的布局。
 
 自用完整包首次部署：退出别的代理前端，只选一个入口，先双击 `部署前检查.cmd`，再双击
-`一键部署.cmd`（在 UAC 中允许它写带标记的 `hosts`）。还原用 `一键还原.cmd`。旧的语音、同步转发
+`一键部署.cmd`（在 UAC 中允许它写带标记的 `hosts`）。还原用 `一键还原.cmd`。
+`刷新CF入口.cmd` 只重测备用 Cloudflare 线路，健康的主节点不会被它换掉。旧的语音、同步转发
 入口保留为兼容别名，不能绕过统一计划。部署计划先写入
-`%APPDATA%\dsh-proxy\xary-unified-30b.json`：清单拒绝未知或手改文件，失败时恢复记录的旧状态，
+`%APPDATA%\dsh-proxy\xary-unified-30c.json`：清单拒绝未知或手改文件，失败时恢复记录的旧状态，
 还原只处理它管理的对象。细节、测试边界见 [`docs/win-unified-setup.md`](docs/win-unified-setup.md)。
 
-## Windows 统一部署（2.0.0）
+## Windows 统一部署（2.0.0，2.1.0 扩展）
 
 一个 PowerShell 5.1 入口替代零散启动脚本，仍然不需要安装器、常驻服务、TUN 或 .NET：
-包内 `xray.exe`、系统 `curl.exe` 与 CIM 足够。首次部署先验证六份配置（主路由三份、回环转发三份），
+包内 `xray.exe`、系统 `curl.exe` 与 CIM 足够。2.1.0 把 Cloudflare 入口实测与手动刷新加进同一计划。
+首次部署先验证七份配置（主路由三份、已验证的 CF 运行副本一份、回环转发三份），
 再启动系统代理、语音、Codex 后台与执行器角色；九个本地监听各自核对归属进程。代理绕过项包含
 回环、局域网、节点地址与必要服务域；hosts 只增删独特标记行并先备份；既有未知项、冲突映射或
 未经授权的更改会被拒绝，不会静默覆盖。守护通过命名互斥量保证单实例，不杀无关内核进程。
@@ -155,6 +162,29 @@ Xary-win\
 真正写入会被明确拒绝。上游报告验证了预检、状态、隔离升级、重复部署、pin 保留、回滚、UAC 拒绝与
 映射冲突等路径；它没有代替你的实机重启、真实登录或正文速度验收。完整说明、角色矩阵和限制：
 [`docs/win-unified-setup.md`](docs/win-unified-setup.md)。
+
+## Windows：Cloudflare 备用入口自动选择（2.1.0）
+
+WebSocket 备用线路只有在**当前网络**能到达它的 Cloudflare 入口时才有用。以前 `LA-CF-WS` 直接用
+DNS 返回的第一个地址；2.1.0 不碰其他线路，只让这个预设把入口当作待测量对象：
+
+1. 汇总候选：上次验证通过的缓存、当前 DNS 的 A 记录、随包种子；只留公网 IPv4、去重、最多 14 个。
+2. 并行验证 TCP、TLS 主机名与证书链、WebSocket 升级 `101 Switching Protocols` 及期望的
+   `Sec-WebSocket-Accept`，不关闭证书校验。
+3. 握手通过的地址按耗时排序，用包内真实内核成批实测，每批至多 3 个，只在有界时间内开启新批。
+   整页 ChatGPT 首页必须完整下载并返回 200；API 的 401/403/404 只能说明 HTTP 可达，不能代替整页验收；
+   同时核对出口地址。
+4. 第一个全部通过的最快入口写入 `cf-edge.json` 的校验字段与 `cf-runtime\client-cf.json`；
+   全部失败则保留上一份有效副本。固定候选都不通时，再用普通 DNS 模式走同一套实际代理验收。
+
+生成的备用运行副本保留原域名、SNI 与路径：主域 `chatgpt.com` 走不复用连接的 `chatgpt-remote`；
+Codex 后端、执行器和 `ws` 子域继续走原 `proxy`；其余 ChatGPT 子域走 `chatgpt-cf`（mux 并发 4）。
+守护约每 60 秒仅在内存比较活动 IPv4、默认网关和接口组合，变化或掉线恢复后重测（180 秒冷却，
+失败 15 分钟重试）；也可以双击 `刷新CF入口.cmd` 立即重测。主节点健康时不会因刷新主动换线。
+
+原理、缓存契约、回退与证据边界见 [docs/cf-edge.md](docs/cf-edge.md) 和上游原始记录
+[docs/windows-cf-2026-12-30-c.zh-CN.md](docs/windows-cf-2026-12-30-c.zh-CN.md)。实测记录来自
+维护者私有完整构建的单次现场观察与隔离模拟，不是全天稳定性、模型生成速度或远程会话媒体的保证。
 
 ## macOS 本机 ChatGPT 中继（2.0.0，可选）
 
@@ -168,7 +198,7 @@ macOS 14+。C 工作进程降权，小型 Objective-C 管理进程负责激活�
 签名、未公证，是需管理员明确授权的可选件。先读 [`docs/xary-relay.md`](docs/xary-relay.md)。
 
 ```bash
-cd ~/Downloads/Xary-mac-2.0.0/system/relay
+cd ~/Downloads/Xary-mac-2.1.0/system/relay
 shasum -a 256 -c relay-manifest.txt
 ./01-Install.command     # 按提示授权；安装系统 LaunchDaemon
 ./02-Check.command       # 只读：内核、系统代理、分域解析、中继状态
@@ -306,8 +336,8 @@ ChatGPT/Codex 桌面端还会直接访问 `codex-cloud-backend.chatgpt.com` 和
 
 | 回环入口 | 后端域名 | 仓库配置 | `sync-setup.ps1` 是否管理 |
 |---|---|---|---|
-| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `win/scripts/durable-relay.json` | 否 —— 较早后台转发的参考副本 |
-| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `win/scripts/codex-executor-relay.json` | 是 —— 本次新增的执行器转发 |
+| `127.79.17.5:443` | `codex-cloud-backend.chatgpt.com` | `win/presets/durable-relay.json` | 否 —— 较早后台转发的参考副本 |
+| `127.79.17.6:443` | `codex-cloud-environments.chatgpt.com` | `win/presets/codex-executor-relay.json` | 是 —— 本次新增的执行器转发 |
 
 `auto-switch.ps1 -Watch` 每轮先跑 `Start-CodexRelays`：只有 `hosts` 里有精确映射、回环端口
 没人监听、且配置文件与发布的 SHA-256 钉值一致，才拉起随包内核。手改过的配置不会被自动
@@ -419,8 +449,9 @@ Google 首页，维持 REALITY 2053（新连接 1.53 s，443 为 2.27 s）。未
 - [x] 服务器侧 BBR：交替 A/B 实测数据与回滚套件（`mac/system/linux/`、`docs/network-2026-12-19.zh-CN.md`）
 - [x] Windows：守护看管的 Codex 后端回环转发 + macOS 只读重连诊断（`docs/codex-relay.md`、`mac/Mac-Codex-check.sh`）
 - [x] macOS：可选本机 ChatGPT Relay，分域 DNS → 回环 TCP → 本机 Xary，无需安装证书（`docs/xary-relay.md`）
-- [x] Windows：统一部署/预检/状态/还原，六份配置与九个本机监听的计划式管理（`docs/win-unified-setup.md`）
+- [x] Windows：统一部署/预检/状态/还原，七份配置与九个本机监听的计划式管理（`docs/win-unified-setup.md`）
 - [x] 配套 `dot-codex-local`：从其他设备向官方 Windows Codex 队列发送授权指令并查询回执
+- [x] 自适应 Cloudflare WebSocket 入口：TLS/WS 探测、实际线路验收、缓存校验、DNS 回退与一键刷新（`docs/cf-edge.md`）
 - [ ] 延迟页改成最近 100 次探测的曲线，而不是一个数
 
 ## License

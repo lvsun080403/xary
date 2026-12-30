@@ -138,3 +138,18 @@ The complete private packages, full `win/v2rayN` runtime state/logs if any, `aut
 generated node files are not committed. Before publishing a rebuilt package, run the reserved-IP,
 UUID, hostname and username greps above against the intended Release staging tree, and confirm
 that no full/private sibling archive is attached.
+
+## Adaptive Cloudflare edge (2.1.0)
+
+The new edge files are sanitized review data. `win/presets/cf-seeds.json` lists twelve reserved
+documentation addresses (`198.51.100.30`–`198.51.100.41`), `win/presets/cf-edge.json` is a
+template cache (`latency: null`, `ts: 0`, `tested: 0`, `ok: 0`, `proxyVerified: false`), and
+`win/presets/cf-runtime/client-cf.json` is the generated runtime using placeholder node values.
+The macOS `_pick_cf_edge` cache contains only `host`, `ip`, `latency`, `tested`, `ok`, `ts` and,
+on Windows, template/config digests. No Wi-Fi name, BSSID, chat text or account identifier is
+stored in either cache; the network-change detector compares interface/address/gateway in memory.
+The only UUID-shaped literal in `cf-edge.ps1` is the public RFC 6455 WebSocket GUID, not a node
+credential. The new raw inputs are pinned under `-text` in `.gitattributes` so their hashes survive
+Git line-ending conversion. Unit tests in `tests/test_make_config.py` use synthetic DNS/probe
+results and temporary directories; they never contact a real endpoint.
+

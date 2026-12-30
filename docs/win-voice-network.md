@@ -30,7 +30,7 @@ of every other rule.
 
 | File | What it is |
 |---|---|
-| `win/scripts/skydive-relay.json` | six `dokodemo-door` inbounds on `127.79.17.1`–`.4`, one HTTP outbound to `127.0.0.1:10810` |
+| `win/presets/skydive-relay.json` | six `dokodemo-door` inbounds on `127.79.17.1`–`.4`, one HTTP outbound to `127.0.0.1:10810` |
 | `win/scripts/voice-hosts.ps1` | adds / removes the two marked blocks in `hosts` (requires Administrator) |
 | `win/scripts/voice-pki.ps1` | puts the two PKI routing rules into the presets, or removes them again |
 | `win/scripts/voice-setup.ps1` | starts the relay, installs the hosts block, verifies HTTPS through it; `-Undo` reverses it |

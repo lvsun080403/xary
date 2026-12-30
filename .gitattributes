@@ -13,3 +13,7 @@
 # Byte-exact payloads: the Windows setup manifest and trusted watchdog hashes cover these raw files.
 win/scripts/deploy.json -text
 win/presets/durable-relay.json -text
+
+win/presets/cf-seeds.json -text
+win/presets/cf-edge.json -text
+win/presets/cf-runtime/client-cf.json -text
