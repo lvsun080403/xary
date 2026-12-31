@@ -1,0 +1,8 @@
+{
+  "host": "sub.example.com",
+  "ip": "198.51.100.36",
+  "latency": 0.879,
+  "tested": 14,
+  "ok": 4,
+  "ts": 1798703243
+}

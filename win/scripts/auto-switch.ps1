@@ -9,6 +9,7 @@
 param(
   [switch]$Status,
   [switch]$RefreshEdge,
+  [switch]$UploadCheck,
   [switch]$Once,
   [switch]$Watch,
   [ValidateSet("cf","tcp","tcp443","")][string]$Force="",
@@ -22,7 +23,7 @@ $ErrorActionPreference = "Continue"
 $Dir    = "$env:APPDATA\dsh-proxy"
 $Exe    = Join-Path $Dir "xray.exe"
 $Log    = Join-Path $Dir "auto.log"
-$StateF = Join-Path $Dir "auto-state.json"
+$StateF = Join-Path $Dir "auto-route-31b.json"
 $NodeF  = Join-Path $Dir "auto-pin.json"
 $Port   = 10809
 $ProbeUrl  = "https://chatgpt.com/robots.txt"
@@ -32,7 +33,7 @@ $ProbeUrl2 = "https://codex-cloud-backend.chatgpt.com/"
 $Nodes = @(
   @{ id="tcp"; name="LA-REALITY-2053"; cfg="client-tcp.json"; rank=20; kind="tcp" },
   @{ id="tcp443"; name="LA-REALITY-443"; cfg="client-tcp443.json"; rank=10; kind="tcp" },
-  @{ id="cf"; name="LA-CF-WS"; cfg="client-cf.json"; rank=-10; kind="ws" }
+  @{ id="cf"; name="LA-CF-WS"; cfg="client-cf.json"; rank=30; kind="ws" }
 )
 
 function Log($msg){
@@ -82,19 +83,6 @@ function Get-XaryNetworkStamp {
  }
  return (($tokens|Sort-Object) -join '|')
 }
-function Test-XaryNetworkChange {
- $stamp=Get-XaryNetworkStamp
- if(!$stamp){$script:WasOffline=$true;return}
- $changed=($stamp -ne $script:NetworkStamp -or $script:WasOffline)
- if($changed){$script:PendingRefresh=$true}
- $script:NetworkStamp=$stamp
- $script:WasOffline=$false
- $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
- if(!$script:PendingRefresh -or $now -lt $script:NextRefresh){return}
- $script:PendingRefresh=$false
- $script:NextRefresh=$now+180
- if(!(Invoke-XaryEdgeCheck)){$script:PendingRefresh=$true;$script:NextRefresh=$now+900}
-}
 
 function Get-NodeConf([string]$cfgName){
   $p = Get-XaryNodePath $cfgName
@@ -129,7 +117,7 @@ function Test-TcpMs([string]$addr,[int]$port,[int]$try=3){
 }
 
 function Test-Health([int]$ListenPort=$Port,[int]$Which=0){
-  $url=@($ProbeUrl,$ProbeUrl2)[$Which]
+  $url=@($ProbeUrl,$ProbeUrl2,'https://codex-cloud-environments.chatgpt.com/')[$Which]
   $result=& "$env:SystemRoot\System32\curl.exe" -q -s --ssl-revoke-best-effort --noproxy "localhost.invalid" -x "http://127.0.0.1:$ListenPort" --max-time $FailTT -o NUL -w "%{http_code} %{time_total}" $url 2>$null
   if($LASTEXITCODE -eq 0 -and "$result" -match '^(200|204|401|403|404|405|429) ([0-9.]+)$'){
     return [double]::Parse($Matches[2],[Globalization.CultureInfo]::InvariantCulture)
@@ -137,14 +125,99 @@ function Test-Health([int]$ListenPort=$Port,[int]$Which=0){
   return $null
 }
 
-function Test-Alternate($node){
-  # A separate loopback listener tests both destinations before any switch.
+function Measure-Download([int]$ListenPort=$Port,[switch]$HomePage) {
+  $url=if($HomePage){'https://chatgpt.com/'}else{'https://speed.cloudflare.com/__down?bytes=524288'}
+  $v=& "$env:SystemRoot\System32\curl.exe" -q -s --noproxy localhost.invalid --proxy "http://127.0.0.1:$ListenPort" --max-time 14 --connect-timeout 7 --max-filesize 4194304 -o NUL -w '%{http_code} %{size_download} %{time_total}' $url 2>$null
+  $rc=$LASTEXITCODE
+  if("$v" -notmatch '^200 ([0-9]+) ([0-9.]+)$'){return $null}
+  $n=[long]$Matches[1];$seconds=[double]::Parse($Matches[2],[Globalization.CultureInfo]::InvariantCulture)
+  if($rc -eq 28 -and $n -gt 0 -and $seconds -ge 13){return 99.0}
+  if($rc -ne 0 -or (!$HomePage -and $n -ne 524288) -or ($HomePage -and $n -lt 65536)){return $null}
+  return $seconds
+}
+function Verify-Throughput([int]$ListenPort,[double]$Limit){
+ $homeTime=Measure-Download $ListenPort -HomePage
+ if($null -eq $homeTime -or $homeTime -ge 9){return $false}
+ $down=Measure-Download $ListenPort
+ $up=Measure-XaryUpload $ListenPort
+ $dl=8.0;$ul=8.0
+ if($Limit -gt 0){
+   if($script:Direction -eq 'down'){$dl=$Limit}else{$ul=$Limit}
+ }
+ if($down -ge $dl -or $up -ge $ul -or ($Limit -gt 0 -and ($null -eq $down -or $null -eq $up))){return $false}
+ $actual=& "$env:SystemRoot\System32\curl.exe" -q -s --noproxy localhost.invalid --proxy "http://127.0.0.1:$ListenPort" --max-time 9 'https://api.ipify.org' 2>$null
+ return ($LASTEXITCODE -eq 0 -and $actual -and $actual -eq (Get-NodeConf 'client-tcp.json').address)
+}
+function Get-CfTrial($cur,[double]$Limit){
+  $lib=Join-Path $Dir 'cf-edge.ps1'
+  if((Get-FileHash -LiteralPath $lib).Hash -ne 'BCB91C506A0FFDC26C5E68380116961E24E86E6900E03E5F147933417470B1AC'){return $false}
+  . $lib
+  $template=Join-Path $Dir 'client-cf.json'
+  $source=[IO.File]::ReadAllText($template)|ConvertFrom-Json
+  $seed=[IO.File]::ReadAllText((Join-Path $Dir 'cf-seeds.json'))|ConvertFrom-Json
+  $cache=$null
+  $file=Join-Path $Dir 'cf-edge.json'
+  if([IO.File]::Exists($file)){$cache=[IO.File]::ReadAllText($file)|ConvertFrom-Json}
+  $fq=$source.outbounds[0].streamSettings.tlsSettings.serverName
+  if(!$fq -or $fq -ne $seed.host -or $source.outbounds[0].settings.vnext[0].address -ne $fq){return $false}
+  $items=@(Get-XaryCandidates $fq $cache $seed)
+  $passed=@(Get-XaryHandshakes $items $fq '/ws'|Where-Object phase -eq 'pass'|Sort-Object ms)
+  $skip=if($cur -eq 'cf'){(Get-NodeConf 'client-cf.json').address}else{''}
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  foreach($item in $passed){
+    if($item.address -eq $skip){continue}
+    if($clock.Elapsed.TotalSeconds -gt 100 -or (Get-Process -Name v2rayN -ErrorAction SilentlyContinue) -or (Get-Pin) -or (Get-CurrentCfg) -ne $cur){return $false}
+    $candidate=New-XaryCfConfig $source $item.address
+    if(!(Test-Profile $candidate $Limit)){continue}
+    $script:CandidateCf=$candidate
+    $script:CandidateMeta=[ordered]@{host=$fq;ip=$item.address;latency=[math]::Round($item.ms/1000.0,3);tested=$items.Count;ok=$passed.Count;ts=Get-RouteTime;proxyVerified=$true;template=(Get-FileHash -LiteralPath $template).Hash}
+    return $true
+  }
+  return $false
+}
+function Publish-Edge {
+ . (Join-Path $Dir 'cf-edge.ps1')
+ $runtime=Join-Path $Dir 'cf-runtime\client-cf.json'
+ $cache=Join-Path $Dir 'cf-edge.json'
+ $script:PriorEdge=@()
+ foreach($path in @($runtime,$cache)){
+    if(![IO.File]::Exists($path)){throw 'Existing CF pair required'}
+    $script:PriorEdge+=@([pscustomobject]@{path=$path;original=[IO.File]::ReadAllBytes($path);newHash=$null})
+ }
+ Save-XaryJson $runtime $script:CandidateCf
+ $script:PriorEdge[0].newHash=(Get-FileHash -LiteralPath $runtime -ErrorAction Stop).Hash
+ $script:CandidateMeta.config=$script:PriorEdge[0].newHash
+ Save-XaryJson $cache $script:CandidateMeta
+ $script:PriorEdge[1].newHash=(Get-FileHash -LiteralPath $cache -ErrorAction Stop).Hash
+ if((Get-XaryNodePath 'client-cf.json') -ne $runtime){throw 'Cannot validate profile'}
+}
+function Restore-Edge {
+ foreach($record in $script:PriorEdge){
+    if($record.newHash -and (Get-FileHash -LiteralPath $record.path -ErrorAction Stop).Hash -ne $record.newHash){throw 'CF changed externally'}
+ }
+ foreach($record in $script:PriorEdge){
+    if(!$record.newHash){continue}
+    $tmp=$record.path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    [IO.File]::WriteAllBytes($tmp,$record.original)
+    $base=$record.path+'.bak-'+(Get-Date -Format 'yyyy-MM-dd')
+    $backup=$base
+    for($i=1;[IO.File]::Exists($backup);$i++){$backup="$base-$i"}
+    [IO.File]::Replace($tmp,$record.path,$backup)
+ }
+}
+function Test-Alternate($node,[double]$Limit=0){
+ $script:CandidateCf=$null
+ $trialPath=Get-XaryNodePath $node.cfg
+ $script:VerifiedTrialHash=(Get-FileHash -LiteralPath $trialPath -ErrorAction Stop).Hash
+ if($node.id -eq 'cf'){return (Get-CfTrial (Get-CurrentCfg) $Limit)}
+ $config=Get-Content -LiteralPath $trialPath -Encoding UTF8 -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+ return (Test-Profile $config $Limit)
+}
+
+function Test-Profile($sourceConfig,[double]$Limit=0){
   $probe=$null
   try {
-    if($node.id -eq 'cf'){
-      if(!(Invoke-XaryEdgeCheck)){return $false}
-    }
-    $config=Get-Content -LiteralPath (Get-XaryNodePath $node.cfg) -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $config=$sourceConfig|ConvertTo-Json -Depth 60 -Compress|ConvertFrom-Json
     if($config.inbounds.Count -ne 1 -or $config.inbounds[0].protocol -ne "http"){return $false}
     $sock=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     try { $sock.Start(); $temporaryPort=$sock.LocalEndpoint.Port } finally { $sock.Stop() }
@@ -157,18 +230,18 @@ function Test-Alternate($node){
     $psi.Arguments="run -c stdin:"
     $psi.UseShellExecute=$false
     $psi.RedirectStandardInput=$true
+    $psi.RedirectStandardOutput=$true
+    $psi.RedirectStandardError=$true
     $psi.CreateNoWindow=$true
     $probe=[Diagnostics.Process]::Start($psi)
+    $outRead=$probe.StandardOutput.ReadToEndAsync();$errRead=$probe.StandardError.ReadToEndAsync()
     $raw=[Text.Encoding]::UTF8.GetBytes(($config | ConvertTo-Json -Depth 50 -Compress))
     $probe.StandardInput.BaseStream.Write($raw,0,$raw.Length)
     $probe.StandardInput.Close()
     Start-Sleep -Milliseconds 800
     if($probe.HasExited){ return $false }
-    $a=Test-Health $temporaryPort 0
-    if($null -eq $a -or $probe.HasExited){ return $false }
-    $b=Test-Health $temporaryPort 1
-    return ($null -ne $b -and !$probe.HasExited)
-  }catch{ Log ("备用探测异常 "+$node.id);return $false }
+    return (Test-XaryTrial $temporaryPort $probe $Limit)
+  }catch{ Log ("备用探测异常");return $false }
   finally{
     if($probe){if(!$probe.HasExited){$probe.Kill();[void]$probe.WaitForExit(2000)};$probe.Dispose()}
   }
@@ -231,12 +304,15 @@ function Enable-SysProxy(){
 }
 
 function Read-State(){
-  $d = [pscustomobject]@{ fail=0; lastSwitch=[double]0; lastTT=$null }
+  $d = [pscustomobject]@{ fail=0; lastSwitch=[double]0; lastTT=$null;lastCheck=[long]0;lastRoute='';lastGood='';nextUpload=[long]0;lastUpload=$null;lastDownload=$null;direction='';slow=0 }
   if(Test-Path $StateF){
     try {
       $raw = Get-Content $StateF -Raw -Encoding UTF8
       if($raw -and $raw.Trim()){
         $x = $raw | ConvertFrom-Json
+        foreach($field in 'lastCheck','lastRoute','lastGood','nextUpload','lastUpload','slow','lastDownload','direction'){
+          if($x.PSObject.Properties[$field]){$d.$field=$x.$field}
+        }
         if($x.PSObject.Properties['fail']){ $d.fail = [int]$x.fail }
         if($x.PSObject.Properties['lastSwitch']){ $d.lastSwitch = [double]$x.lastSwitch }
         if($x.PSObject.Properties['lastTT']){ $d.lastTT = $x.lastTT }
@@ -277,68 +353,187 @@ function Show-Status(){
   }
 }
 
-function Tick(){
-  $st=Read-State
-  $pin=Get-Pin
-  $cur=Get-CurrentCfg
-  if(!$cur){
-    $target=if($pin){$pin}else{"tcp"}
-    Log "代理未运行，尝试恢复 $target"
-    if($target -eq 'cf'){$null=Invoke-XaryEdgeCheck}
-    Start-Node $target | Out-Null
-    return
-  }
-  if($pin -and $pin -ne 'cf'){return}
-  $tt=Test-Health
-  if($null -eq $tt){
-    Start-Sleep -Seconds 3
-    $tt=Test-Health $Port 1
-  }
-  $st.lastTT=$tt
-  if($null -ne $tt){
-    if($st.fail -gt 0){Log "原线路恢复 $cur"}
-    $st.fail=0;Save-State $st;return
-  }
-  $st.fail=[int]$st.fail+1;Save-State $st
-  Log "两个目标均无响应 $cur 第 $($st.fail) 轮"
-  if($st.fail -lt 2){return}
-  $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-  if($now-[double]$st.lastSwitch -lt 180){return}
+function Invoke-Choice($st,$cur,$n,$stamp,[double]$limit){
+ $mutex=[Threading.Mutex]::new($false,'Local\XaryCfRefresh30c')
+ $owned=$false
+ try{
+   try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
+   if(!$owned -or !(Test-PlanFresh $cur $stamp $n)){return}
+   $script:PriorEdge=@()
+   if($script:CandidateCf){
+     try{Publish-Edge}catch{Restore-Edge;Log 'CF publish rejected';return}
+   }
+   if((Get-Pin) -or (Get-CurrentCfg) -ne $cur -or (Get-Process v2rayN -ErrorAction SilentlyContinue)){
+     Restore-Edge;return
+   }
+   $healthy=$false
+   try{
+     if(Start-Node $n.id){
+        $healthy=($null -ne (Test-PrimaryRoute) -and (Verify-Throughput $Port $limit))
+     }
+   }catch{Log '正式切换检查异常'}
+   if($healthy){
+      $st.lastGood=$n.id;$st.lastRoute=$n.id;$st.fail=0;$st.slow=0;$st.lastSwitch=Get-RouteTime;$st.nextUpload=$st.lastSwitch+1800
+      Save-State $st;Log "切换完成 $($n.id)";return
+   }
+   if(!(Get-Pin) -and (Get-CurrentCfg) -in @($n.id,$null,'')){
+     Restore-Edge
+     Log "未通过正式验证，恢复 $cur"
+     if(Start-Node $cur){$st.lastGood=$cur;$st.fail=0;$st.slow=0;Save-State $st}
+   }
+ }finally{if($owned){$mutex.ReleaseMutex()};$mutex.Dispose()}
+}
+function Request-Change($st,$cur,$now,$limit){
+  if($now-$st.lastSwitch -lt 300){Save-State $st;return}
   $st.lastSwitch=$now;Save-State $st
-  if($cur -eq 'cf'){
-    if((Invoke-XaryEdgeCheck) -and (Get-CurrentCfg) -eq 'cf' -and (Get-Pin) -eq $pin){
-      $again=Test-Health
-      if($null -ne $again){$st.fail=0;Save-State $st;return}
-      if(Start-Node 'cf'){$st.fail=0;Save-State $st;return}
-    }
-  }
-  if($pin){return}
-  foreach($n in ($Nodes | Where-Object id -ne $cur | Sort-Object rank -Descending)){
-    if(!(Test-Alternate $n)){Log "备用 $($n.id) 不可用，未动主进程";continue}
-    if((Get-Pin) -or (Get-CurrentCfg) -ne $cur){return}
-    $again=Test-Health
-    if($null -eq $again){$again=Test-Health $Port 1}
-    if($null -ne $again){
-      $st.fail=0;$st.lastTT=$again;Save-State $st;Log "切换前原线路已恢复，保留连接";return
-    }
-    if((Get-Pin) -or (Get-CurrentCfg) -ne $cur){return}
-    Log "备用 $($n.id) 两项均通过，原线路仍无响应，开始切换"
-    if(Start-Node $n.id){
-      $newTT=Test-Health
-      if($null -eq $newTT){$newTT=Test-Health $Port 1}
-      if($null -ne $newTT){
-        $st.lastSwitch=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        $st.lastTT=$newTT;$st.fail=0;Save-State $st;Log "已切换到 $($n.name)";return
-      }
-    }
-    Log "正式监听失败，恢复 $cur"
-    Start-Node $cur | Out-Null
+  $stamp=Get-XaryStamp $cur
+  foreach($n in ($Nodes|Where-Object {$_.id -ne $cur -or $_.id -eq 'cf'}|Sort-Object rank -Descending)){
+    if((Get-Pin) -or (Get-XaryStamp $cur) -ne $stamp){return}
+    if(!(Test-Alternate $n $limit)){Log "备用 $($n.id) 未通过，保留原进程";continue}
+    if(!(Test-PlanFresh $cur $stamp $n)){return}
+    if($limit -gt 0){
+      if($script:Direction -eq 'down'){
+        $again=Measure-Download
+        $againHome=Measure-Download $Port -HomePage
+        if($null -eq $againHome -or $againHome -lt 9){return}
+      }else{$again=Measure-XaryUpload}
+      if($null -eq $again -or $again -lt 8 -or $again*0.70 -lt $limit){return}
+    }elseif($null -ne (Test-PrimaryRoute)){return}
+    Invoke-Choice $st $cur $n $stamp $limit
     return
   }
-  Log "没有通过验证的备用线路，保留原进程"
+}
+function Check-Transfer($st,$cur,$now){
+  if(!$st.slow -and $now -lt $st.nextUpload){Save-State $st;return}
+  $upload=Measure-XaryUpload
+  $download=Measure-Download
+  $st.nextUpload=$now+1800
+  $st.lastUpload=$upload;$st.lastDownload=$download
+  $dirFlag=''
+  if($null -ne $upload -and $upload -ge 8){$dirFlag='up';$delay=$upload}
+  if($null -ne $download -and $download -ge 8){
+    $hp=Measure-Download $Port -HomePage
+    if($null -ne $hp -and $hp -ge 9){$dirFlag='down';$delay=$download}
+  }
+  if(!$dirFlag){
+    $st.slow=0
+    if($null -ne $upload -and $upload -lt 8 -and $null -ne $download -and $download -lt 8){$st.lastGood=$cur}
+    Save-State $st;return
+  }
+  if($st.direction -ne $dirFlag){$st.slow=0}
+  $st.direction=$dirFlag;$script:Direction=$dirFlag
+  $st.slow++
+  Log "传输复测 $cur $dirFlag 第 $($st.slow) 轮"
+  if($st.slow -lt 2){Save-State $st;return}
+  $st.slow=0
+  Request-Change $st $cur $now ([math]::Min(6.0,$delay*0.70))
 }
 
-
+function Get-RouteTime {return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()}
+function Measure-XaryUpload([int]$ListenPort=$Port) {
+  # A fixed synthetic request. No redirects, user files or credentials.
+  $p=$null
+  try{
+    $psi=[Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName=Join-Path $env:SystemRoot 'System32\curl.exe'
+    $psi.Arguments='-q -s --max-time 16 --connect-timeout 7 --noproxy localhost.invalid --proxy http://127.0.0.1:'+$ListenPort+' -H "Content-Type: application/octet-stream" -H "Expect:" --data-binary @- -o NUL -w "%{http_code} %{size_upload} %{time_total}" https://speed.cloudflare.com/__up'
+    $psi.UseShellExecute=$false
+    $psi.CreateNoWindow=$true
+    $psi.RedirectStandardInput=$true
+    $psi.RedirectStandardOutput=$true
+    $p=[Diagnostics.Process]::Start($psi)
+    $data=New-Object byte[] 285696
+    $p.StandardInput.BaseStream.Write($data,0,$data.Length)
+    $p.StandardInput.Close()
+    if(!$p.WaitForExit(19000)){return $null}
+    $result=$p.StandardOutput.ReadToEnd()
+    if($p.ExitCode -ne 0 -or $result -notmatch '^200 285696 ([0-9.]+)$'){return $null}
+    return [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
+  }catch{return $null}
+  finally{if($p){if(!$p.HasExited){$p.Kill()};$p.Dispose()}}
+}
+function Test-PrimaryRoute {
+  $tt=Test-Health
+  $work=Test-Health $Port 1
+  if($null -eq $tt -or $null -eq $work){
+    Start-Sleep -Seconds 2
+    if($null -eq $tt){$tt=Test-Health}
+    if($null -eq $work){$work=Test-Health $Port 2}
+  }
+  if($null -eq $tt -or $null -eq $work){return $null}
+  return [Math]::Max([double]$tt,[double]$work)
+}
+function Test-XaryTrial([int]$TemporaryPort,$Child,[double]$Limit){
+  for($round=1;$round -le 2;$round++){
+    if($Child.HasExited -or $null -eq (Test-Health $TemporaryPort 0) -or $null -eq (Test-Health $TemporaryPort 1) -or $null -eq (Test-Health $TemporaryPort 2)){return $false}
+    if(!(Verify-Throughput $TemporaryPort $Limit)){return $false}
+    if($round -eq 1){Start-Sleep -Milliseconds 650}
+  }
+  return !$Child.HasExited
+}
+function Get-XaryStamp($cur){
+  $route=$Nodes|Where-Object id -eq $cur
+  if(!$route){throw 'Invalid route'}
+  $path=Get-XaryNodePath $route.cfg
+  $owner=@(Get-CimInstance Win32_Process -Filter "Name='xray.exe'"|Where-Object {$_.ExecutablePath -eq $Exe -and $_.CommandLine -match 'client-(tcp443|tcp|cf)\.json'})
+  if($owner.Count -ne 1){throw 'Unexpected ownership'}
+  $files=@($path,$NodeF,(Join-Path $Dir 'cf-edge.json'),(Join-Path $Dir 'cf-runtime\client-cf.json'),(Join-Path $Dir 'cf-edge.ps1'),(Join-Path $Dir 'cf-seeds.json'),(Join-Path $Dir 'auto-switch.ps1'),(Join-Path $Dir 'client-cf.json'),(Join-Path $Dir 'client-tcp.json'),(Join-Path $Dir 'client-tcp443.json'))
+  $stamp=@($cur,$owner[0].ProcessId,(Get-XaryNetworkStamp))
+  foreach($f in $files){
+    if([IO.File]::Exists($f)){$stamp+=(Get-FileHash -LiteralPath $f -ErrorAction Stop).Hash}else{$stamp+='-'}
+  }
+  return ($stamp -join '|')
+}
+function Test-PlanFresh($cur,$stamp,$node){
+  if((Get-Pin) -or (Get-CurrentCfg) -ne $cur -or (Get-XaryStamp $cur) -ne $stamp){return $false}
+  if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){return $false}
+  $path=Get-XaryNodePath $node.cfg
+  return ((Get-FileHash -LiteralPath $path -ErrorAction Stop).Hash -eq $script:VerifiedTrialHash)
+}
+function Get-XaryStartRoute($st){
+  $pin=Get-Pin
+  if($pin){return $pin}
+  if($st.lastGood -in 'cf','tcp','tcp443'){return $st.lastGood}
+  return 'cf'
+}
+function Tick(){
+  $st=Read-State
+  $cur=Get-CurrentCfg
+  $now=Get-RouteTime
+  $pin=Get-Pin
+  $gap=$now-$st.lastCheck
+  $net=Get-XaryNetworkStamp
+  $netChanged=$script:CheckedNetwork -and $net -ne $script:CheckedNetwork
+  if(!$script:CheckedNetwork -or !$net){$st.fail=0;$st.slow=0;$st.nextUpload=0}
+  $script:CheckedNetwork=$net
+  if(!$st.lastCheck -or $gap -lt 0 -or $gap -gt ($Interval+45) -or $netChanged -or $st.lastRoute -ne $cur){
+    $st.fail=0;$st.slow=0
+  }
+  if($netChanged -or $gap -gt ($Interval+45) -or $st.lastRoute -ne $cur){$st.nextUpload=0}
+  $st.lastCheck=$now
+  $st.lastRoute=$cur
+  if(!$net){$st.slow=0;$st.fail=0;Save-State $st;return}
+  if(!$cur){
+    $id=Get-XaryStartRoute $st
+    Log "代理未运行，优先恢复 $id"
+    if(!(Start-Node $id) -and !$pin -and !(Get-Pin) -and !(Get-CurrentCfg)){
+      $fallback=if($id -eq 'cf'){'tcp'}else{'cf'}
+      $null=Start-Node $fallback
+    }
+    $st.fail=0;$st.slow=0;Save-State $st;return
+  }
+  if($pin){$st.fail=0;$st.slow=0;Save-State $st;return}
+  $tt=Test-PrimaryRoute
+  $st.lastTT=$tt
+  if($null -ne $tt){
+    $st.fail=0
+    Check-Transfer $st $cur $now
+    return
+  }
+  $st.slow=0;$st.fail++;Log ("健康复核未通过 第 "+$st.fail+" 轮")
+  if($st.fail -lt 2){Save-State $st;return}
+  Request-Change $st $cur $now 0
+}
 
 function Start-SkydiveRelay {
   # Enable the voice and PKI relay only for the managed hosts group.
@@ -377,6 +572,11 @@ function Start-CodexRelays {
 
 
 # ── 入口
+if($UploadCheck){
+  $u=Measure-XaryUpload;$dw=Measure-Download
+  Write-Output ('up279KiB='+$u+' down512KiB='+$dw)
+  return
+}
 if($RefreshEdge){
   if(!(Invoke-XaryEdgeCheck -Manual)){Write-Warning '没有通过完整验证的新入口，保留原配置';exit 2}
   return
@@ -400,16 +600,9 @@ if($Watch){
   $mutex = New-Object System.Threading.Mutex($false, 'Local\XaryAutoSwitchWatch', [ref]$created)
   if(-not $created){ Log "已有守护实例在运行，本实例退出"; return }
   Log ("GPT 守护启动，间隔 {0}s，健康阈值 {1}s" -f $Interval,$FailTT)
-  $script:NetworkStamp=Get-XaryNetworkStamp
-  $script:NextRefresh=0
-  $script:WasOffline=$false
-  $script:PendingRefresh=$false
-  try{
-   $saved=[IO.File]::ReadAllText((Join-Path $Dir 'cf-edge.json'))|ConvertFrom-Json
-   $script:PendingRefresh=([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$saved.ts -gt 21600)
-  }catch{$script:PendingRefresh=$true}
+  $script:CheckedNetwork=$null
   while($true){ if(Get-Process -Name v2rayN -ErrorAction SilentlyContinue){Start-Sleep -Seconds $Interval;continue}; try { Start-CodexRelays } catch { Log "Codex relay check failed" }; try { Start-SkydiveRelay } catch { Log "Skydive relay check failed" }; try { Tick } catch { Log ("异常: " + $_.Exception.Message) };
-    try{Test-XaryNetworkChange}catch{Log 'Network change check skipped'}
+    [GC]::KeepAlive($mutex)
     Start-Sleep -Seconds $Interval }
 }
 if($Once){ Tick; return }

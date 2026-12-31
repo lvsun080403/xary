@@ -124,3 +124,21 @@ the rest of the public bundle. Addresses are reserved documentation ranges, `lat
 empty/zero, and credentials remain placeholders. `deploy.json` is `installable: false`, so the
 setup will validate and report but refuse to modify the machine. A self-use build replaces
 these values with its own node inputs, regenerates manifests/pins and is never uploaded.
+
+## Relationship to 2.2.0 transfer recovery
+
+The edge selector described here remains the candidate-discovery and verification library for CF
+routes. In 2.2.0 it gains two callers beyond a manual `刷新CF入口.cmd` / `-RefreshEdge`:
+
+- on macOS, a failed WebSocket node first asks for a fresh entrance for the same node before
+  considering other nodes; that trial still requires two health rounds and passes the same
+  pre-commit snapshot checks;
+- on Windows, transfer-triggered failover tries another CF entrance first and requires the
+  isolated candidate to pass both health rounds and the slow-direction throughput bar. A failed
+  publish restores the previous verified cache. The existing healthy primary is never replaced by
+  a refresh.
+
+The 2.2.0 performance evidence and transfer thresholds belong to
+[`connection-recovery.md`](connection-recovery.md) and [`win-unified-setup.md`](win-unified-setup.md);
+the field observations above are from the earlier 2.1.0 round and are not relabeled as 2.2.0
+results.

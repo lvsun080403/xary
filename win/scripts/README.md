@@ -1,15 +1,31 @@
-# Windows 统一部署 · 2026-12-30-c
+# Windows scripts and launchers
 
-仅自用完整版可以部署。解压整个 ZIP 到本机普通文件夹，打开「完整」目录，双击「一键部署.cmd」。按提示确认 Windows 管理员请求。保留整个解压目录以便还原。
+Operator guide: [`../README.md`](../README.md) · Detailed design and evidence:
+[`../../docs/win-unified-setup.md`](../../docs/win-unified-setup.md) · Upstream field note for
+2.2.0: [`../../docs/windows-duplex-2026-12-31-b.zh-CN.md`](../../docs/windows-duplex-2026-12-31-b.zh-CN.md).
 
-- 适用于 Windows 10/11 x64，需系统自带的 Windows PowerShell 5.1、curl.exe 和网络组件。无需另装 Python、Git、PowerShell 7 或 v2rayN。
-- 登录实际使用 GPT 的 Windows 账户，普通双击即可。若 v2rayN 已运行，请先退出。新系统需自行安装并登录 GPT。原有节点、域名和凭据必须有效。
-- 「部署前检查.cmd」只读检查。首次安装应显示待补文件，旧版升级会识别原守护。
-- 「一键部署.cmd」安装或复查统一配置。修改 hosts 时会请求管理员确认。提示本机部署成功后，继续等待外网检查结束。
-- 「连接检查.cmd」复查监听、守护、登录启动项、系统代理、出口与 ChatGPT 可达性。继续用原来的 GPT 图标启动，试一次 Skydive 和跨设备旧会话。
-- 「刷新CF入口.cmd」可在更换网络后主动验证备用线路，成功后缓存，主线保持不变。
-- 「一键还原.cmd」整体回到本版首次部署前。还原 hosts 时可能再次请求管理员确认。既有配置和后来添加的无关映射予以保留。
+The Release zip flattens the runnable Windows files under `win\` beside seven root `.cmd` launchers.
+This source tree separates them for review:
 
-请使用根目录的五个入口。旧的语音和同步启用、还原入口现在作用于整套部署。无需逐个点击，不要手动导入旧启动链接或 auto-pin.json。去敏版仅供外发审阅。
+| Folder | Release location | Contents |
+|---|---|---|
+| `win/launchers` | archive root `*.cmd` | seven entry points: preflight, install, status, refresh CF edge, manual bidirectional check, compatibility upload-check alias, undo |
+| `win/scripts` | `win\` | setup/hosts/watchdog/CF/start/switch/generator scripts, manifest and compatibility aliases |
+| `win/presets` | `win\` | sanitized client route configs and loopback relay configs |
+| `win/rules`, `win/policies` | `win\rules`, `win\policies` | routing tables, geosite/ip policy inputs and v2rayN export |
 
-完整细节见 [Windows CF 记录](../../docs/windows-cf-2026-12-30-c.zh-CN.md)。
+Entry mapping (`-File` from the extracted root):
+
+```powershell
+.\win\xary-setup.ps1 -Mode Check      # 部署前检查.cmd
+.\win\xary-setup.ps1 -Mode Install    # 一键部署.cmd
+.\win\xary-setup.ps1 -Mode Status     # 连接检查.cmd
+.\win\xary-setup.ps1 -Mode Refresh    # 刷新CF入口.cmd
+.\win\xary-setup.ps1 -Mode Upload     # 双向传输检查.cmd / alias 上传检查.cmd
+.\win\xary-setup.ps1 -Mode Undo       # 一键还原.cmd
+```
+
+`-Mode Upload` prints synthetic timings only and does not switch. It is not an install mode.
+`deploy.json` is the raw-byte manifest; `installable: false` in the public bundle is intentional.
+Editing a config or copying only one script invalidates hashes or breaks relative paths. Keep the
+whole extracted tree; never deploy from a partial copy or expose a private full build.

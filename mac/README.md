@@ -120,6 +120,42 @@ that was removed on 2026-12-15 after it moved a Mac off the pinned WS node durin
 complete a TCP handshake while its QUIC path delivers zero bytes, which is the exact shape of a
 probe that lies.
 
+### Faster recovery and work-traffic audit (2.2.0)
+
+The 15 s interval above is still the healthy cadence. 2.2.0 changes what happens when the path
+breaks, without lowering the failover gate:
+
+- **Reset burst → earlier probe.** Newly appended WebSocket `connection reset by peer` lines for
+  the active outbound's own address and port can schedule the next health round early. The burst
+  must contain at least six fresh failures across two distinct seconds inside a five-second window;
+  replaying old lines at the end of the log does not trigger it. A burst never switches directly,
+  never bypasses a pin, does not act in direct mode and still respects the cooldown. While
+  unhealthy, the first two retries run about 5 s apart.
+- **Same node, new entrance first.** For a WebSocket node, `_find_replacement()` asks the adaptive
+  CF edge path for a fresh entrance for the current node before trying another node. Its other
+  work-sync outbounds remain in place. Sleep gaps reset the observation window instead of counting
+  as failure time.
+- **Small verified shortlist.** At most two backup candidates run in isolation on temporary
+  loopback ports and must pass the health check for two rounds; the live core keeps serving during
+  that trial. The current line is re-probed right before commit, concurrent settings/config edits
+  invalidate the candidate snapshot, and a failed stop/start during commit restores the old files.
+  Three healthy targets are still `gstatic.com`, `cp.cloudflare.com` and `api.openai.com`; a Work
+  backend response is an additional keep-alive signal, not a replacement for them.
+- **Upload timing as a tie-breaker.** Only after backups pass health, each is timed on a single
+  synthetic 64 KiB zero-byte upload to `speed.cloudflare.com` through its probe port. The score
+  ranks qualified backups; it is not a download benchmark or a promise of lower model latency.
+- **90 s post-switch audit.** A switched route reports `work_health` in `/api/status`. It combines
+  periodic public Work endpoint reachability through the local HTTP inbound with counts of newly
+  appended local Codex desktop log events (transport, history responses, request/heartbeat
+  timeouts). It stores counters, not message text, does not send chat messages or mark anything
+  read, and does not change Wi-Fi. Public reachability and a synchronized conversation are not the
+  same signal; see [`docs/connection-recovery.md`](../docs/connection-recovery.md).
+
+The route tests (`source/route-test.py`) cover burst thresholds, cooldown, same-node re-entry,
+health rollback, upload ranking and the Work-alive signal offline. On Windows the same source is
+tested with a compatibility guard for `os.fchmod`. Upstream v14's previous panel snapshots are
+archived for rollback under `system/rollback/v13/` and `system/rollback/v12/`.
+
 ## CLI instead of the app
 
 ```bash

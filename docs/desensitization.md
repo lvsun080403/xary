@@ -153,3 +153,33 @@ credential. The new raw inputs are pinned under `-text` in `.gitattributes` so t
 Git line-ending conversion. Unit tests in `tests/test_make_config.py` use synthetic DNS/probe
 results and temporary directories; they never contact a real endpoint.
 
+## Recovery additions (2.2.0)
+
+The macOS v14 snapshot keeps the earlier conventions: REALITY addresses use
+`203.0.113.10`/`.11`, the WebSocket domain is `sub.example.com`, Cloudflare candidate/DNS addresses
+use documentation ranges such as `198.51.100.20`/`.21`, UUIDs are all zeros and credentials are
+removed or explicit placeholders. `mac/runtime/config.json`, `nodes.json`, `node.json` and
+`cf-edge.json` are sanitized examples, not a working private profile. Relay/rollback sources contain
+only public hostnames, loopback addresses and the public RFC 6455 WebSocket GUID where applicable.
+
+The added recovery diagnostics do not change the secret surface:
+
+- `mac/runtime/panel/server.py` reads Xray's own log for reset rows and event counts, and newly
+  appended local Codex desktop logs only as classified counters (`connected`, `disconnected`,
+  `history`, `timeout`, `heartbeat`). It stores no chat text, account identifiers or raw log lines;
+  the audit endpoint exposes counters/timestamps and the public Work probe result only.
+- Synthetic speed probes use zero-filled buffers: 64 KiB on macOS during backup comparison and
+  285,696-byte upload / 524,288-byte download on Windows. They do not read user files, cookies or
+  credentials. `speed.cloudflare.com`, `chatgpt.com`, `codex-cloud-backend.chatgpt.com` and the
+  cloud-environment public name are service endpoints, not private infrastructure addresses.
+- Windows `auto-route-31b.json` / `xary-unified-31b.json` and macOS in-memory `_WORK` contain only
+  timings, event counters and route/plan metadata. Private Wi-Fi names, BSSIDs and interface
+  addresses are not written into public release data.
+
+The Windows update notes `docs/windows-duplex-2026-12-31-b.zh-CN.md` were copied from the upstream
+sanitized documentation, with reserved addresses and placeholder node fields already substituted.
+The raw `win/scripts/deploy.json`, `win/scripts/auto-switch.ps1` and other pinned payloads match
+their sanitized originals exactly; their SHA-256 values are the hashes of those public template
+bytes, not credentials. `auto-pin.json`, GUI logs/config state and runtime-generated state are
+excluded from the curated Release. No upstream full/private directory or full archive may be
+committed or attached.

@@ -18,7 +18,8 @@ PLIST = os.path.expanduser("~/Library/LaunchAgents/%s.plist" % PLIST_LABEL)
 PORT = 2080
 
 _cache = {"exit": (0, None), "lat": (0, None)}
-_lock = threading.Lock()
+_lock = threading.RLock()
+_child = None
 
 
 def sh(cmd, timeout=20, **kw):
@@ -51,10 +52,14 @@ def path_service():
 
 
 def core_pid():
+    # Reap this panel’s child before checking the PID file.
+    if _child is not None:
+        _child.poll()
     try:
         pid = int(open(PIDF).read().strip())
     except Exception:
         return 0
+    if pid<=1:return 0
     try:
         os.kill(pid, 0)
         return pid
@@ -63,12 +68,9 @@ def core_pid():
 
 
 def start_core():
+    global _child
     if core_pid():
         return True, "already running"
-    if not os.path.exists(CONFIG):
-        sh(["python3", os.path.join(BASE, "make-config.py")], 15)
-        if not os.path.exists(CONFIG):
-            return False, "config.json missing and make-config.py produced nothing"
     rc, out = sh([XRAY, "run", "-test", "-c", CONFIG], 15)
     if "Configuration OK" not in out:
         return False, out[-400:]
@@ -80,8 +82,10 @@ def start_core():
     log = open(LOG, "ab")
     p = subprocess.Popen([XRAY, "run", "-c", CONFIG], cwd=BASE,
                          stdout=log, stderr=log, start_new_session=True)
+    _child=p
     open(PIDF, "w").write(str(p.pid))
     for _ in range(60):
+        if p.poll() is not None:return False, "core exited"
         rc, _o = sh(["/usr/bin/nc", "-z", "127.0.0.1", "10809"], 2)
         if rc == 0:
             return True, "started"
@@ -93,19 +97,24 @@ def stop_core():
     pid = core_pid()
     if not pid:
         return True, "not running"
+    if _child is None or pid!=_child.pid:
+        rc,command=sh(['/bin/ps','-p',str(pid),'-o','comm='],2)
+        if rc or command.strip()!=XRAY:
+            return False,'core identity changed'
     try:
-        os.kill(pid, 15)
-    except Exception as e:
-        return False, str(e)
-    for _ in range(30):
-        try:
-            os.kill(pid, 0)
-            time.sleep(0.1)
-        except Exception:
-            break
-    if os.path.exists(PIDF):
-        os.remove(PIDF)
-    return True, "stopped"
+        os.kill(pid,15)
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        return False,str(exc)
+    for _ in range(60):
+        if not core_pid():break
+        time.sleep(.05)
+    if core_pid():return False,'core still running'
+    try:
+        if int(open(PIDF).read().strip())==pid:os.remove(PIDF)
+    except FileNotFoundError:pass
+    return True,'stopped'
 
 
 def proxy_state():
@@ -251,7 +260,7 @@ _VERIFY_FAIL = {}
 _AUTO = {"fail": 0, "pin_fail": 0, "last_switch": 0.0, "log": [], "last": None}
 AUTO_INTERVAL = 15          # 探测间隔（秒）
 AUTO_FAIL_TT = 4.5          # 单目标「算慢」的阈值（仅作参考，不再单点定罪）
-AUTO_FAIL_N = 3             # 连续 3 轮（约 45s）都不健康才切换
+AUTO_FAIL_N = 3             # 连续 3 轮不健康才验证备选
 PROBE_TARGETS = [
     ("https://www.gstatic.com/generate_204", "204"),
     ("https://cp.cloudflare.com/generate_204", "204"),
@@ -309,14 +318,14 @@ def mark_bad(n, minutes=10, why=""):
     alog("拉黑 %s %d 分钟%s" % (n.get("name"), minutes, ("（%s）" % why) if why else ""))
 
 
-def probe_targets(timeout=6):
+def probe_targets(timeout=6, port=10810):
     """多目标探测：返回 (成功数, 最好秒数, 明文)，避免单点误判"""
     from concurrent.futures import ThreadPoolExecutor
 
     def one(item):
         url, want = item
-        rc, out = sh(["/usr/bin/curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total}",
-                      "-m", str(timeout), "-x", "http://127.0.0.1:10810", url], timeout + 3)
+        rc, out = sh(["/usr/bin/curl", "-q", "--noproxy", "", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total}",
+                      "-m", str(timeout), "-x", "http://127.0.0.1:%d" % port, url], timeout + 3)
         parts = out.split()
         if rc != 0 or len(parts) < 2 or parts[0] != want:
             return None
@@ -325,12 +334,21 @@ def probe_targets(timeout=6):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=len(PROBE_TARGETS)) as ex:
-        res = list(ex.map(one, PROBE_TARGETS))
+    # Only during confirmed trouble or an isolated check. No user session.
+    targets=PROBE_TARGETS
+    if port!=10810 or _AUTO.get('fail',0)>=2:
+        targets=targets+[('https://codex-cloud-backend.chatgpt.com/','401')]
+    with ThreadPoolExecutor(max_workers=len(targets)) as ex:
+        res=list(ex.map(one,targets))
+
     good = [r for r in res if r is not None]
-    detail = " ".join("%s=%s" % (PROBE_TARGETS[i][0].split("/")[2],
+    detail = " ".join("%s=%s" % (targets[i][0].split("/")[2],
                                  "-" if r is None else "%.2fs" % r) for i, r in enumerate(res))
     return len(good), (min(good) if good else None), detail
+
+
+def _work_alive(detail):
+    return bool(re.search(r'codex-cloud-backend[.]chatgpt[.]com=[0-9]',detail))
 
 
 def healthy_enough(ok_n, best):
@@ -365,29 +383,316 @@ def clear_pin():
         return False
 
 
+# Keep live traffic on the current core during candidate tests.
+def _route_snapshot():
+    from pathlib import Path
+    keys = ['node.json','config.json','rules-active.json','cf-edge.json',
+            'settings.json','mode.txt','nodes.json','routing-source.json','make-config.py']
+    return {k:(Path(BASE,k).read_bytes() if Path(BASE,k).is_file() else None) for k in keys}
+
+
+def _install_files(files):
+    import tempfile
+    for name, data in files.items():
+        dst=os.path.join(BASE,name)
+        if data is None:
+            if os.path.isfile(dst):os.unlink(dst)
+            continue
+        with tempfile.NamedTemporaryFile(dir=BASE,delete=False) as f:
+            f.write(data)
+            # POSIX keeps the replaced file's mode; Windows has no os.fchmod (offline tests run there too).
+            if os.path.exists(dst) and hasattr(os,'fchmod'):os.fchmod(f.fileno(),os.stat(dst).st_mode & 0o777)
+        os.replace(f.name,dst)
+
+
+def _preflight(candidate, snapshot, scores=None):
+    """Run only a loopback HTTP listener, with no API, DNS listener or system proxy changes."""
+    from pathlib import Path
+    import socket, tempfile
+    with tempfile.TemporaryDirectory(prefix="xary-check-") as td:
+        tmp=Path(td)
+        for name in ['make-config.py','routing-source.json','settings.json','mode.txt','cf-edge.json']:
+            if snapshot.get(name) is not None:(tmp/name).write_bytes(snapshot[name])
+        node=dict(candidate)
+        node.pop('pinned',None)
+        node.update(auto_selected=True, socksPort=10809,httpPort=10810)
+        (tmp/'node.json').write_text(json.dumps(node,indent=2,ensure_ascii=False))
+        rc,_=sh(['/usr/bin/python3',str(tmp/'make-config.py')],18,cwd=td)
+        if rc:return None
+        rc,out=sh([XRAY,'run','-test','-c',str(tmp/'config.json')],10,cwd=BASE)
+        if rc or 'Configuration OK.' not in out:return None
+        cfg=json.loads((tmp/'config.json').read_bytes())
+        out=next(o for o in cfg['outbounds'] if o['tag']=='proxy')
+        if out.get('protocol') not in ('vless','hysteria'):return None
+        if is_ws(node) and node_key(node)==node_key(json.loads(snapshot['node.json'])):
+            old_tags={o['tag'] for o in json.loads(snapshot['config.json'])['outbounds']}
+            new_tags={o['tag'] for o in cfg['outbounds']}
+            if not (old_tags & {'chatgpt-remote','chatgpt-cf'}) <= new_tags:
+                return None
+        if node_key(node)==node_key(json.loads(snapshot['node.json'])):
+            prev=next(o for o in json.loads(snapshot['config.json'])['outbounds'] if o['tag']=='proxy')
+            if out==prev:return None
+        # Xray uses the existing candidate's own settings. No client API is exposed.
+        with socket.socket() as s:
+            s.bind(('127.0.0.1',0))
+            port=s.getsockname()[1]
+        isolated={'log':{'loglevel':'error'},'inbounds':[{'listen':'127.0.0.1','port':port,
+                  'protocol':'http','settings':{}}],'outbounds':[out]}
+        with subprocess.Popen([XRAY,'run','-c','stdin:'],cwd=BASE,stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as child:
+            try:
+                child.stdin.write(json.dumps(isolated).encode())
+                child.stdin.close()
+                for _ in range(40):
+                    if child.poll() is not None:return None
+                    try:
+                        with socket.create_connection(('127.0.0.1',port),timeout=.1):break
+                    except OSError:time.sleep(.075)
+                else:return None
+                for i in range(2):
+                    if i:time.sleep(1)
+                    ok,best,_=probe_targets(port=port)
+                    if child.poll() is not None or not healthy_enough(ok,best):return None
+                if scores is not None:
+                    scores['upload']=_upload_sample(port)
+                    if child.poll() is not None:return None
+            finally:
+                if child.poll() is None:child.terminate()
+                try:child.wait(timeout=3)
+                except subprocess.TimeoutExpired:child.kill();child.wait()
+        return {name:(tmp/name).read_bytes() for name in
+                ('config.json','rules-active.json','cf-edge.json','node.json') if (tmp/name).is_file()}
+
+
+def _still_current(snapshot,pid):
+    return (pid and core_pid()==pid and snapshot==_route_snapshot() and
+            (snapshot.get('mode.txt') or b'rule').strip()!=b'direct' and
+            load_settings().get('auto_route',True) and
+            not json.loads(snapshot['node.json']).get('pinned'))
+
+
+def _wait_listener():
+    import socket
+    for _ in range(30):
+        if not core_pid():return False
+        try:
+            with socket.create_connection(('127.0.0.1',10810),timeout=.15):return True
+        except OSError:time.sleep(.1)
+    return False
+
+
+def _commit_route(snapshot, pid, prepared):
+    # Only a validated candidate may replace the live core; keep the exact old files.
+    with _lock:
+        if not _still_current(snapshot,pid):return
+        backup={n:snapshot[n] for n in prepared}
+        stopped=False
+        try:
+            _install_files(prepared)
+            if not stop_core()[0]:
+                raise RuntimeError('stop')
+            stopped=True
+            if not start_core()[0] or not _wait_listener():raise RuntimeError('startup')
+            ok,best,_=probe_targets()
+            if not healthy_enough(ok,best):raise RuntimeError('health')
+        except Exception as exc:
+            stopped_new=not stopped or stop_core()[0]
+            _install_files(backup)
+            restored=stopped_new and ((not stopped and core_pid()==pid) or
+                                      (not core_pid() and start_core()[0] and _wait_listener()))
+            alog('新节点未通过上线校验，原配置恢复%s (%s)' %
+                 ('成功' if restored else '失败',type(exc).__name__))
+            return
+        _AUTO['fail']=0
+        _AUTO['last_switch']=time.time()
+        alog('备用线路通过两轮独立检查及上线校验，已切换至 %s' %
+             json.loads(prepared['node.json']).get('name'))
+        _start_watch(core_pid())
+
+
+def _upload_sample(port):
+    """Single synthetic sample during backup comparison only, no user data."""
+    cmd=['/usr/bin/curl','-q','--noproxy','','-s','--http1.1','-m','6',
+         '-x','http://127.0.0.1:%d'%port,'-H','Expect:','--data-binary','@-',
+         '-o','/dev/null','-w','%{http_code} %{size_upload} %{time_total}',
+         'https://speed.cloudflare.com/__up']
+    try:
+        p=subprocess.run(cmd,input=bytes(65536),capture_output=True,timeout=7)
+        code,size,duration=p.stdout.split()
+        if not p.returncode and code==b'200' and int(size)==65536:
+            return float(duration)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def _choose_backup(nodes, snapshot):
+    # Compare at most two already configured backups in parallel. Upload
+    # scoring cannot qualify a failed candidate or disqualify the only one.
+    from concurrent.futures import ThreadPoolExecutor
+    def test(n):
+        scores={} if len(nodes)>1 else None
+        try:
+            prepared=_preflight(n,snapshot,scores)
+        except Exception as exc:
+            alog('隔离验证异常 (%s)'%type(exc).__name__)
+            return None, None
+        return prepared,(scores or {}).get('upload')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(test,nodes))
+    choices=[]
+    for i,(prepared,score) in enumerate(results):
+        key=node_key(nodes[i])
+        if prepared:
+            _VERIFY_FAIL[key]=0
+            choices.append((score if score is not None else float('inf'),i,prepared))
+        else:
+            _VERIFY_FAIL[key]=_VERIFY_FAIL.get(key,0)+1
+            if _VERIFY_FAIL[key]>=2:
+                mark_bad(nodes[i],10,'独立检查连续失败')
+                _VERIFY_FAIL[key]=0
+    return min(choices)[2] if choices else None
+
+
+def _find_replacement(cur,st,snapshot,pid):
+    if is_ws(cur):
+        # Same profile first. The existing generator still chooses the endpoint.
+        try:
+            prepared=_preflight(cur,snapshot)
+            if prepared:
+                return prepared
+        except Exception as exc:
+            alog('当前节点复核异常 (%s)'%type(exc).__name__)
+    options=[n for n in load_nodes() if node_key(n)!=node_key(cur) and not is_bad(n)
+             and not (n.get('type')=='hysteria2' and st.get('skip_hysteria',True))]
+    options.sort(key=lambda n:(_rank(n),node_key(n)))
+    for i in range(0,len(options),2):
+        if not _still_current(snapshot,pid) or time.time()-_AUTO['last_switch']>90:
+            return None
+        prepared=_choose_backup(options[i:i+2],snapshot)
+        if prepared:
+            return prepared
+    return None
+
+
+# After a real failover, observe only subsequent transport events for 90s.
+# Never request a thread, attach to the client or write a desktop log.
+_WORK={'phase':'idle'}
+def _transport_events(rows):
+    for row in rows:
+        line=row[:1800]
+        if b'app_server_connection.state_changed' in line and b'remote-control' in line:
+            if b'next=connected ' in line:yield 'connected'
+            elif b'next=error ' in line:yield 'disconnected'
+        elif b'response_routed' in line and b'hostKind=remote ' in line and b'method=thread/items/list ' in line and b'errorCode=null' in line:
+            yield 'history'
+        elif b'App server request timed out' in line:
+            yield 'timeout'
+        elif b'reason=pong_timeout' in line:
+            yield 'heartbeat'
+
+
+def _watch_work(pid):
+    from pathlib import Path
+    global _WORK
+    result={'phase':'watching','started':int(time.time()),'public_ok':False,
+            'history':0,'heartbeat':0,'timeout':0,'disconnected':0,'connected':0}
+    _WORK=result
+    end=time.time()+90
+    cursors={}
+    def observe(initial=False):
+        path=Path.home()/'Library/Logs/com.openai.codex'/time.strftime('%Y/%m/%d',time.gmtime())
+        for f in path.glob('*.log'):
+            try:
+                if f.is_symlink():continue
+                info=f.stat()
+                if initial:
+                    cursors[info.st_ino]=info.st_size
+                    continue
+                offset=cursors.get(info.st_ino,0)
+                if info.st_size==offset:continue
+                with f.open('rb') as stream:
+                    stream.seek(max(0,offset if offset<info.st_size else 0,info.st_size-131072))
+                    chunk=stream.read(131072)
+                    last=chunk.rfind(b'\n')
+                    if last<0:
+                        cursors[info.st_ino]=stream.tell()
+                        continue
+                    cursors[info.st_ino]=stream.tell()-len(chunk)+last+1
+                    for key in _transport_events(chunk[:last].splitlines()):
+                        result[key]+=1
+            except OSError:
+                continue
+    try:
+        observe(True)
+        for i in range(31):
+            if core_pid()!=pid or result is not _WORK or time.time()>end+3:break
+            if i in (0,5,15) and not result['public_ok']:
+                rc,code=sh(['/usr/bin/curl','-q','--noproxy','','-s','-o','/dev/null',
+                    '-w','%{http_code}','-m','6','-x','http://127.0.0.1:10810',
+                    'https://codex-cloud-backend.chatgpt.com/'],8)
+                result['public_ok']=rc==0 and code in ('200','401')
+            observe()
+            if time.time()>=end:break
+            time.sleep(3)
+        if result is _WORK and core_pid()==pid:
+            observe()
+            result['phase']='finished'
+            alog('切换后检查：工作入口%s，远程连接恢复 %d，历史响应 %d，请求超时 %d，心跳超时 %d' %
+                 ('可达' if result['public_ok'] else '未确认',result['connected'],
+                  result['history'],result['timeout'],result['heartbeat']))
+        else:result['phase']='stopped'
+    except Exception:
+        result['phase']='unavailable'
+
+
+def _start_watch(pid):
+    threading.Thread(target=_watch_work,args=(pid,),daemon=True).start()
+
+
 def auto_route_tick():
     """健康判定：多目标投票；切换：先验证再保留，失败立即回滚"""
+    now=time.time()
+    gap=now-_AUTO.get('last_check',now)
+    _AUTO['last_check']=now
+    if gap < 0 or gap > AUTO_INTERVAL*3:
+        _AUTO.update(fail=0,pin_fail=0)
+        alog('检测间隔过长，重新累计失败次数')
     st = load_settings()
-    if not st.get("auto_route", True):
-        return
-    if not core_pid():
+    if not st.get("auto_route", True) or not core_pid() or (
+            os.path.isfile(MODE) and open(MODE).read().strip()=='direct'):
+        _AUTO.update(fail=0,pin_fail=0)
         return
     try:
         cur = json.load(open(os.path.join(BASE, "node.json")))
     except Exception:
         return
 
+    before=_route_snapshot()
+    pid=core_pid()
+    if not pid or cur!=json.loads(before['node.json']):return
+    owner=(pid,hash(before['node.json']),hash(before['settings.json']),hash(before['mode.txt']))
+    if _AUTO.get('owner') not in (None,owner):
+        _AUTO.update(fail=0,pin_fail=0)
+    _AUTO['owner']=owner
     ok_n, best, detail = probe_targets()
+    if pid!=core_pid() or before!=_route_snapshot():
+        _AUTO.update(fail=0,pin_fail=0)
+        return
+    if not 0 <= time.time()-now <= 15:
+        _AUTO.update(fail=0,pin_fail=0)
+        return
     _AUTO["last"] = best if ok_n else None
-    healthy = healthy_enough(ok_n, best)
+    healthy = healthy_enough(ok_n, best) or _work_alive(detail)
 
-    # 1) 手动锁定：只记日志，永不自动解除、永不切换（只有用户手动切节点才会改 pin）
+    # 1) 手动锁定：只探测记录，绝不自动解锁/切换
     if cur.get("pinned"):
+        _AUTO["fail"]=0
         if healthy:
             _AUTO["pin_fail"] = 0
             return
         _AUTO["pin_fail"] = _AUTO.get("pin_fail", 0) + 1
-        alog("锁定节点 %s 探测不健康（%s，连续 %d 轮，保持锁定不切换）" % (cur.get("name"), detail, _AUTO["pin_fail"]))
+        alog("锁定节点 %s 探测不健康（%s，%d/%d，pinned 保持锁定不切换）" % (cur.get("name"), detail, _AUTO["pin_fail"], AUTO_FAIL_N))
         return
 
     if healthy:
@@ -401,91 +706,29 @@ def auto_route_tick():
     alog("不健康 %s（%s，连续 %d/%d）" % (cur.get("name"), detail, _AUTO["fail"], AUTO_FAIL_N))
     if _AUTO["fail"] < AUTO_FAIL_N:
         return
+    if _AUTO["last_switch"]>now:_AUTO["last_switch"]=0
     if time.time() - _AUTO["last_switch"] < 120:
         return
 
-    prev = dict(cur)
-    prev_key = (prev.get("address"), int(prev.get("port") or 0))
-    ns = load_nodes()
-    cands, skipped = [], 0
-    for n in ns:
-        if (n.get("address"), int(n.get("port") or 0)) == prev_key:
-            continue
-        if n.get("type") == "hysteria2" and st.get("skip_hysteria", True):
-            skipped += 1
-            continue
-        if is_bad(n):
-            skipped += 1
-            continue
-        cands.append(n)
-    if skipped:
-        alog("过滤掉 %d 个候选（hysteria2 / 10 分钟内拉黑过）" % skipped)
-    if not cands:
-        if _BAD:
-            # 全被拉黑说明是环境级故障（或上一轮误判），清空重来，别把自己锁死
-            alog("候选被拉黑清空，重置黑名单后重试")
-            _BAD.clear()
-            try:
-                os.remove(BADF)
-            except Exception:
-                pass
-            for n in ns:
-                if (n.get("address"), int(n.get("port") or 0)) == prev_key:
-                    continue
-                if n.get("type") == "hysteria2" and st.get("skip_hysteria", True):
-                    continue
-                cands.append(n)
-        if not cands:
-            alog("没有可验证的候选，保持 %s 不动" % prev.get("name"))
-            _AUTO["fail"] = AUTO_FAIL_N
-            _AUTO["last_switch"] = time.time()
-            return
-
-    cands.sort(key=lambda n: (_rank(n), node_key(n)))
-    alog("开始切换，按优先级尝试 %d 个候选" % len(cands))
-
-    def switch_to(n):
-        with _lock:
-            set_active(n)
-            stop_core()
-            time.sleep(0.4)
-            return start_core()
-
-    def verify(rounds=2):
-        """连续两轮多目标投票都过，才算这个节点真的能用"""
-        for i in range(rounds):
-            time.sleep(1.6)
-            ok, b, d = probe_targets()
-            if not healthy_enough(ok, b):
-                return False, "%d/%d 目标通（%s）" % (ok, len(PROBE_TARGETS), d)
-        return True, d
-
-    for n in cands:
-        ok, msg = switch_to(n)
-        if not ok:
-            alog("  %s 起核失败：%s" % (n.get("name"), msg))
-            continue
-        good, why = verify()
-        if good:
-            cur2 = json.load(open(os.path.join(BASE, "node.json")))
-            cur2["auto_selected"] = True
-            json.dump(cur2, open(os.path.join(BASE, "node.json"), "w"), indent=2, ensure_ascii=False)
-            alog("切换到 %s（%s）验证通过 %s" % (n.get("name"), node_key(n), why))
-            _AUTO["fail"] = 0
-            _AUTO["last_switch"] = time.time()
-            return
-        cnt = _VERIFY_FAIL.get(node_key(n), 0) + 1
-        _VERIFY_FAIL[node_key(n)] = cnt
-        alog("  %s 验证失败（第 %d 次）：%s" % (n.get("name"), cnt, why))
-        if cnt >= 2:                      # 一次失败可能只是切核抖动，连续两次才拉黑
-            mark_bad(n, 10, "连续两次验证失败")
-            _VERIFY_FAIL[node_key(n)] = 0
-
-    # 3) 全部失败：真的回到原节点，而不是留在最后一个试过的节点上
-    ok, msg = switch_to(prev)
-    alog("候选全部不可用，已回滚到 %s（%s）" % (prev.get("name"), "OK" if ok else msg))
-    _AUTO["fail"] = 0
-    _AUTO["last_switch"] = time.time()
+    # The first three health votes and the final confirmation are independent.
+    if not _still_current(before,pid):return
+    _AUTO['last_switch']=time.time()
+    prepared=_find_replacement(cur,st,before,pid)
+    if not _still_current(before,pid):return
+    if not prepared:
+        alog('暂无通过独立验证的替代线路，未中断当前连接')
+        return
+    ok,best,detail=probe_targets()
+    if healthy_enough(ok,best) or _work_alive(detail):
+        _AUTO.update(fail=0,last_switch=0)
+        alog('原线路已恢复，保留现有连接')
+        return
+    elapsed=time.time()-_AUTO['last_switch']
+    if not 0<=elapsed<=90:
+        _AUTO.update(fail=0,pin_fail=0)
+        alog('验证结果已过期，保留当前连接')
+        return
+    _commit_route(before,pid,prepared)
 
 
 def ensure_autostart_loaded():
@@ -605,7 +848,7 @@ def status():
     up, down = stats() if pid else (0, 0)
     ns = load_nodes()
     cur = current_node()
-    return {"core": {"running": bool(pid), "pid": pid},
+    return {"route_check": "isolated-v2", "work_health": dict(_WORK), "core": {"running": bool(pid), "pid": pid},
             "proxy": proxy_state(),
             "node": {"address": cur.get("address"), "port": cur.get("port"),
                      "sni": cur.get("serverName"), "type": cur.get("type", "vless"),
@@ -625,7 +868,7 @@ def status():
             "traffic": {"up": up, "down": down},
             "exit": (_cache["exit"][1] if pid else None),
             "nodes": ns, "port": {"socks": 10809, "http": 10810},
-            "latencies": measure_nodes()}
+            "latencies": dict(_LAT["data"])}
 
 
 def _warmer():
@@ -640,13 +883,97 @@ def _warmer():
         time.sleep(10)
 
 
-def _auto_worker():
-    while True:
+# Only fresh errors on the active upstream can accelerate checks. No log line
+# or endpoint address goes into panel status.
+class ResetWindow:
+    def __init__(self):
+        self.key = None
+        self.pos = 0
+        self.pending = b""
+        self.hits = []
+        self.last = 0
+
+    def poll(self, now):
         try:
-            auto_route_tick()
-        except Exception as e:
-            alog("tick 异常: %s" % e)
-        time.sleep(AUTO_INTERVAL)
+            st = os.stat(LOG)
+            key = (st.st_ino, os.stat(PIDF).st_mtime_ns, os.stat(CONFIG).st_mtime_ns)
+            if key != self.key or self.pos > st.st_size or not 0 <= now-self.last <= 45:
+                self.key, self.pos, self.pending, self.hits = key, st.st_size, b"", []
+                return False
+            if st.st_size == self.pos:
+                return False
+            with open(CONFIG) as config:
+                outbound = next(x for x in json.load(config)['outbounds'] if x['tag']=='proxy')
+            if outbound.get('streamSettings',{}).get('network')!='ws':
+                self.pos=st.st_size
+                return False
+            target=outbound['settings']['vnext'][0]
+            needle=('websocket: failed to dial to %s:%d ' %
+                    (target['address'],target['port'])).encode()
+            with open(LOG,'rb') as f:
+                if st.st_size-self.pos>131072:
+                    self.pending=b""
+                    self.pos=st.st_size-131072
+                f.seek(self.pos)
+                rows=(self.pending+f.read(131072)).split(b'\n')
+                self.pos=f.tell()
+            self.pending=rows.pop()[-2048:]
+            self.hits=[t for t in self.hits if 0<=now-t<=5]
+            for row in rows:
+                if needle not in row or b'connection reset by peer' not in row:
+                    continue
+                try:
+                    ts=time.mktime(time.strptime(row[:19].decode('ascii'),'%Y/%m/%d %H:%M:%S'))
+                except (ValueError,UnicodeError,OverflowError):
+                    continue
+                if 0<=now-ts<=5:
+                    self.hits.append(ts)
+            self.hits=self.hits[-256:]
+            return len(self.hits)>=6 and len(set(self.hits))>=2
+        except (OSError,ValueError,StopIteration,KeyError,IndexError,TypeError):
+            return False
+        finally:
+            self.last=now
+
+
+def _next_probe(now, due, burst, last_fast):
+    if now>=due or due-now>45:
+        return True
+    return burst and now-last_fast>=2 and now-_AUTO.get('last_check',0)>=2
+
+
+def _delay():
+    # Slow links get the normal timeout. Only speed up the gaps when failing.
+    if 0<_AUTO['fail']<AUTO_FAIL_N:
+        return 5
+    return AUTO_INTERVAL
+
+
+def _auto_worker():
+    watcher=ResetWindow()
+    due=last_fast=last_notice=quiet_until=0
+    while True:
+        now=time.time()
+        try:
+            burst=watcher.poll(now)
+            if _next_probe(now,due,burst,last_fast):
+                fast=(burst and now>=quiet_until and time.time()-_AUTO.get('last_switch',0)>=120
+                      and load_settings().get('auto_route',True)
+                      and not current_node().get('pinned'))
+                if fast or now>=due or due-now>45:
+                    if fast and now-last_notice>=30:
+                        last_notice=now
+                        alog('当前入口连续重置，提前复测，保持连接')
+                    auto_route_tick()
+                    last_fast=time.time()
+                    if fast and not _AUTO['fail']:
+                        quiet_until=last_fast+AUTO_INTERVAL
+                    due=last_fast+_delay()
+        except Exception as exc:
+            alog('健康检查异常 (%s)' % type(exc).__name__)
+            last_fast=time.time()
+            due=last_fast+AUTO_INTERVAL
+        time.sleep(1)
 
 
 class H(BaseHTTPRequestHandler):
@@ -681,6 +1008,7 @@ class H(BaseHTTPRequestHandler):
         if p.path == "/api/status":
             try:
                 return self._send(200, status())
+            except (BrokenPipeError,ConnectionResetError):return
             except Exception as e:          # 重启内核瞬间可能读不到状态，别让前端拿到空body
                 alog("status 异常: %s" % e)
                 try:
@@ -716,10 +1044,16 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(ln) or b"{}")
         except Exception:
             body = {}
+        # Serialize manual writes and automatic commits, including generation.
+        with _lock:
+            return self._mutate(p,body)
+
+    def _mutate(self,p,body):
         if p.path == "/api/core":
             a = body.get("action")
-            # 任何启动/重启前都重建 config，避免 node.json 改了却不生效
-            sh(["python3", os.path.join(BASE, "make-config.py")], 15)
+            if a=="restart" or (a=="start" and not core_pid()):
+                if sh(["python3",os.path.join(BASE,"make-config.py")],18)[0]:
+                    return self._send(200,{"ok":False,"msg":"config generation failed"})
             with _lock:
                 if a == "start":
                     ok, msg = start_core()
@@ -820,8 +1154,11 @@ def restore_proxy():
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     print(f"Xary Panel -> http://127.0.0.1:{PORT}")
-    ensure_autostart_loaded()
-    restore_proxy()
+    if '--reload-panel' not in __import__('sys').argv:
+        ensure_autostart_loaded()
+        restore_proxy()
+    else:
+        alog('仅重载面板，保持原内核和系统代理')
     threading.Thread(target=_warmer, daemon=True).start()
     threading.Thread(target=_auto_worker, daemon=True).start()
     srv.serve_forever()

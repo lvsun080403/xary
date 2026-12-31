@@ -22,8 +22,8 @@ and changing OS means learning a second program.
 **Xary is the opposite bet.** One core, two thin shells, and the routing table kept as a plain
 file you can read, diff, and commit:
 
-- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel. An **opt-in local ChatGPT Relay** (2.0.0) lets apps that bypass the system proxy reach the local core without installing a certificate. For the allowed WebSocket node, the generator can test Cloudflare edge candidates instead of trusting the first DNS answer.
-- **Windows** — a portable folder with **one unified entry**: `一键部署.cmd` validates runtime/config/ports, starts the routes and relays, and writes only marked `hosts` lines and the system proxy. Preview with `部署前检查.cmd`, inspect with `连接检查.cmd`, re-test the Cloudflare backup edge with `刷新CF入口.cmd`, undo with `一键还原.cmd`. No installer, MSI, TUN adapter or .NET runtime.
+- **macOS** — a real AppKit app (`XaryNative.app`) with a menu-bar item and a local control panel on `:2080`. It starts the core, waits for `/api/status`, then opens the panel. An **opt-in local ChatGPT Relay** (2.0.0) lets apps that bypass the system proxy reach the local core without installing a certificate. For the allowed WebSocket node, the generator can test Cloudflare edge candidates instead of trusting the first DNS answer. **Connection recovery** (2.2.0) reacts to a failing WebSocket edge in seconds, tries a fresh entrance for the same node first, and reports what happened to work traffic after a switch.
+- **Windows** — a portable folder with **one unified entry**: `一键部署.cmd` validates runtime/config/ports, starts the routes and relays, and writes only marked `hosts` lines and the system proxy. Preview with `部署前检查.cmd`, inspect with `连接检查.cmd`, measure both directions with `双向传输检查.cmd`, re-test the Cloudflare backup edge with `刷新CF入口.cmd`, undo with `一键还原.cmd`. No installer, MSI, TUN adapter or .NET runtime.
 - **Both** — the same node JSON shape, the same origin-based routing table, the same `socks5 :10809 / http :10810` ports.
 
 No account. No subscription URL. No telemetry. No bundled endpoint — you point it at your own server.
@@ -54,14 +54,15 @@ troubleshooting record from the day it was built: [`docs/session-log.zh-CN.md`](
 | Extra GUI | — | optional v2rayN 7.25.6 in the maintainer's private build; the public template ships only the pinned Xray runtime |
 | Node source | `runtime/node.json`, `nodes.json` | `win/scripts/node.example.json` → your local `node.json` |
 | Rules | `runtime/routing-source.json` → generated `config.json` | `rules/rules.yaml` + `rules.json` |
-| Auto-route | `auto_route_tick()` in the panel, 15 s | `scripts/auto-switch.ps1`, 60 s |
-| Latency | TCP handshake ×3 per node, cached 20 s | same probe, `-Status` |
+| Auto-route | `auto_route_tick()` in the panel: 15 s normally, 5 s retries while unhealthy, burst-triggered re-check (2.2.0) | `scripts/auto-switch.ps1`: 60 s health rounds plus upload/download-aware switching (2.2.0) |
+| Latency | TCP handshake ×3 per node, served from a background cache | same probe, `-Status` |
 | Boot at login | `mac/system/com.xary.app.plist` (LaunchAgent) | startup-folder shortcut created only by the unified setup |
 | Session env sync | `XaryProxySync` LaunchAgent: proxy vars for the ChatGPT desktop app (`docs/chatgpt-env-sync.md`) | — |
 | Voice network (1.7.0) | — | loopback HTTPS relay + four exact `hosts` entries + PKI rule (`docs/win-voice-network.md`) |
 | Codex relay (1.9.0) | read-only reconnect diagnostic: `mac/Mac-Codex-check.sh` | watchdog-supervised loopback relays for two Codex backend names (`docs/codex-relay.md`) |
 | Unified Windows setup (2.0.0+) | — | one plan/check/status/undo flow for seven configs, four kernel roles, nine loopback listeners (`docs/win-unified-setup.md`) |
 | Adaptive Cloudflare edge (2.1.0) | optional: probe cached/DNS/seed edge IPs, verify TLS+WS, keep the fastest working one for the WS preset | parallel candidate probing, full-route validation in small batches, cache/DNS fallback and refresh on network change or one click (`docs/cf-edge.md`) |
+| Connection recovery (2.2.0) | burst fast re-check, same-node re-entry first, verified backups ordered by a one-shot synthetic upload, 90 s post-switch work check from local log counts (`docs/connection-recovery.md`) | ~30-minute synthetic 279 KiB upload / 512 KiB download checks, two slow rounds before evaluation, verified failover with rollback and post-switch audit |
 | ChatGPT Relay (2.0.0) | opt-in, locally signed Apple-silicon relay for `chatgpt.com:443`; separate pause/resume/uninstall (`docs/xary-relay.md`) | — |
 | Server-side BBR (1.8.0) | optional, Linux only — rollback kit in `mac/system/linux/` (`docs/network-2026-12-19.zh-CN.md`) | same |
 | Binaries in git | no — Release asset | no — Release asset |
@@ -115,15 +116,17 @@ and does not modify ChatGPT. State machine, limits and the one measured session:
 
 ### Windows
 
-Since 2.1.0 the Windows package keeps five launchers at the root and a self-contained `win\`
+Since 2.2.0 the Windows package keeps seven launchers at the root and a self-contained `win\`
 runtime beside them. Extract the whole archive; do not pull one `.cmd` out of the folder or
 flatten `win\` into the root.
 
 ```text
-Xary-2.1.0\
+Xary-2.2.0\
 ├─ 部署前检查.cmd      read-only preflight: payload, engine, configs, roles, listeners, hosts
 ├─ 一键部署.cmd        install / repair: validate, save a plan, start, verify, enable proxy
 ├─ 连接检查.cmd        read-only status: proxy, exit IP/colo and node health
+├─ 双向传输检查.cmd     synthetic bidirectional transfer check (279 KiB up, 512 KiB down)
+├─ 上传检查.cmd        compatibility alias for the same bidirectional check
 ├─ 刷新CF入口.cmd      re-test Cloudflare candidates on demand; update the backup runtime
 ├─ 一键还原.cmd        undo what this deployment created; keep unrelated settings
 ├─ win\
@@ -145,9 +148,11 @@ The public Windows zip keeps the scripts, pinned engine and rule data needed to 
 
 On a private full build, sign out of other proxies and pick one front end. For a first deployment,
 double-click `部署前检查.cmd`, then `一键部署.cmd` (accept the UAC prompt for the marked `hosts`
-entries). Use `一键还原.cmd` to roll back the first deployment of this version. `刷新CF入口.cmd`
-only re-tests the Cloudflare backup and does not switch a healthy primary. The older voice, sync
-and per-function entries remain compatibility aliases; they do not bypass the unified plan.
+entries). Use `连接检查.cmd` for status and `双向传输检查.cmd` to measure a synthetic upload and
+download through the local proxy. Use `一键还原.cmd` to roll back the first deployment of this
+version. `刷新CF入口.cmd` only re-tests the Cloudflare backup and does not switch a healthy
+primary. The older voice, sync and per-function entries remain compatibility aliases; they do
+not bypass the unified plan.
 
 > Pick **one** front end. `v2rayN` and `1-连接.bat` both write `HKCU\...\Internet Settings`;
 > running both produces the classic "connected but pages don't load".
@@ -172,6 +177,39 @@ through) — and calls a node healthy when at least two answer, or when the only
 so in ≤ 2.5 s. A candidate is only kept after two more verification rounds pass; if every candidate
 fails, the previous node is restored and each failed candidate is blacklisted for 10 minutes.
 
+Version 2.2.0 shortens the feedback loop without lowering that bar. The panel also treats a
+reachable Work backend as evidence that the current route is still carrying real work traffic, so a
+partial outage does not replace a usable connection.
+
+- **React in seconds, not after another full wait.** A burst of at least six
+  `websocket: failed to dial … connection reset by peer` lines for the active WS address, in the
+  newest five seconds of the log and spread over at least two distinct seconds, triggers an early
+  re-check. Log bursts alone never switch a line: three consecutive unhealthy rounds are still
+  required, pins still win, direct mode is untouched and the switch cooldown remains 120 s. While
+  failing, the first two retries come after about 5 s instead of 15 s; a sleeping Mac resets the
+  failure streak rather than counting the gap as an outage.
+- **Try a fresh entrance for the same node first.** If the WS node itself is still the best path,
+  the generator re-selects its Cloudflare edge and the panel tests that candidate on an isolated
+  loopback port before touching the live core. The existing mux/full-domain split stays in place.
+  Only then are other nodes considered. At most two backups are prepared in parallel; each must
+  pass two independent health rounds, and the current line is re-probed immediately before the
+  swap. If it recovered, nothing changes.
+- **Rank backups by something they actually carried.** Only while choosing between verified
+  backups, each is asked to send one synthetic 64 KiB block of zeros to Cloudflare's speed
+  endpoint through its temporary probe port. Upload time breaks ties in the choice. It is a coarse
+  upload-path signal, not a download benchmark or a promised throughput; normal operation performs
+  no periodic Mac uploads.
+- **Look at what happened after the switch.** `status` now reports `route_check: "isolated-v2"` and
+  a `work_health` summary. For about 90 s after an automatic switch, the panel summarizes only the
+  newly appended tail of local Codex desktop logs by event class — remote connections established
+  or lost, history responses, request timeouts, heartbeat timeouts — and probes the public Work
+  endpoint separately through Xary. No chat text is read into the summary, no request is made for
+  conversation content, and nothing is marked read or opened automatically. "No history response"
+  can simply mean no conversation was opened during the window.
+
+The complete contract, rollback copies and evidence limits are in
+[`docs/connection-recovery.md`](docs/connection-recovery.md).
+
 ```mermaid
 stateDiagram-v2
     [*] --> Healthy
@@ -186,15 +224,16 @@ stateDiagram-v2
 
 | | macOS panel | Windows `auto-switch.ps1` |
 |---|---|---|
-| Probe interval | 15 s (`AUTO_INTERVAL`) | 60 s (`-Interval`) |
-| Health check | 3 targets in parallel; 2 must answer, or 1 in ≤ 2.5 s | ChatGPT through the proxy: `chatgpt.com/robots.txt`, then `codex-cloud-backend.chatgpt.com/`; a round is lost only when both are silent, threshold 8 s (`-FailTT`) |
+| Probe interval | 15 s normally (`AUTO_INTERVAL`); about 5 s for the first two retries while failing; burst-triggered fast re-check (2.2.0) | 60 s (`-Interval`) |
+| Health check | 3 targets in parallel; 2 must answer, or 1 in ≤ 2.5 s; a responsive Work backend also keeps the current route (2.2.0) | ChatGPT through the proxy: `chatgpt.com/robots.txt`, the Work backend, then the cloud-environment name when Work is silent; a round is lost only when the applicable names are silent, threshold 8 s (`-FailTT`) |
 | Unhealthy threshold | 3 consecutive rounds (`AUTO_FAIL_N`) | 2 consecutive rounds |
 | Switch cooldown | 120 s | 180 s |
-| Candidate order | `_rank()`: ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2 | `rank` in `auto-nodes.json`: tcp443 → tcp → cf |
-| Candidate verification | 2 rounds, 1.6 s apart; two failed verifications blacklist the node for 10 min | candidate runs alone on a temporary loopback port and must pass both probe targets; current line re-probed right before the swap; new line re-probed after |
+| Candidate order | `_rank()`: ws → tcp:2053 → tcp:443 → tcp:22 → hysteria2; for a failing WS node, a fresh entrance for the same node is tried first (2.2.0) | CF edge → tcp:2053 → tcp:443 when evaluating backups; independent-health mode still permits recovery when the test service itself is unreachable (2.2.0) |
+| Candidate verification | At most two backups at a time, 2 rounds each; verified backups ranked by a one-shot synthetic upload; failures blacklisted for 10 min | Backup runs alone on a temporary loopback port for complete rounds; current line re-probed before swap; transfer-speed failover requires the backup under 6 s and at least ~30% better in the slow direction |
+| Transfer checks | None periodic; upload timing only during backup comparison | About every 30 min: synthetic 279 KiB upload and 512 KiB download through Xary. Upload ≥ 8 s flags upload; download ≥ 8 s also needs home page ≥ 9 s. Two slow rounds in the same direction start evaluation (~37 MiB/day at normal cadence) |
 | Manual pick | sets `pinned: true` in `node.json` | `-Pin cf` / `-Unpin` |
 | Pinned node | still probed and logged; **never auto-unpinned, never switched away** | `-Watch` skips while pinned |
-| Dead-protocol skip | `settings.skip_hysteria`: hy2 dropped from candidates | `rank` in `auto-nodes.json` |
+| Dead-protocol skip | `settings.skip_hysteria`: hy2 dropped from candidates | the Windows candidate set contains only CF/WS and REALITY/TCP; hysteria2 is not a failover target |
 | Audit trail | last 40 lines in `/api/status` + `panel.log` | `auto.log`, one line per decision |
 
 A pin stays a pin. The pinned node is still probed every round and a failure is written to the log
@@ -269,12 +308,13 @@ slow or blank. This is a reachability repair, not a guarantee for remote session
 or voice. Architecture, commands and the full evidence table: [docs/codex-relay.md](docs/codex-relay.md)
 (original Chinese field record: [docs/codex-sync-2026-12-30.zh-CN.md](docs/codex-sync-2026-12-30.zh-CN.md)).
 
-## Windows unified setup (2.0.0, extended in 2.1.0)
+## Windows unified setup (2.0.0, extended through 2.2.0)
 
 Version 2.0.0 replaced the loose collection of launch scripts with a single planned deployment;
-2.1.0 adds Cloudflare edge selection and on-demand refresh to the same plan. It still needs no
+2.1.0 added Cloudflare edge selection and on-demand refresh; 2.2.0 adds transfer-aware failover
+and the bidirectional check to the same plan. It still needs no
 installer service: PowerShell 5.1, bundled `xray.exe`, `curl.exe` and CIM are enough. The setup
-records a plan in `%APPDATA%\dsh-proxy\xary-unified-30c.json` before changing anything, so undo
+records a plan in `%APPDATA%\dsh-proxy\xary-unified-31b.json` before changing anything, so undo
 can distinguish what it created from what was already there.
 
 - **One core, several jobs.** It starts the selected Xary route, plus the existing voice, durable
@@ -342,7 +382,7 @@ This is an administrator-authorized optional component: read
 [`docs/xary-relay.md`](docs/xary-relay.md) before installing.
 
 ```bash
-cd ~/Downloads/Xary-mac-2.1.0                       # extracted release
+cd ~/Downloads/Xary-mac-2.2.0                       # extracted release
 cd system/relay
 shasum -a 256 -c relay-manifest.txt                 # verify included components
 01-Install.command   # follow authorization; installs a system LaunchDaemon
@@ -496,7 +536,7 @@ xary/
 │  ├─ system/        com.xary.app.plist · com.yg.rule-server.plist · local.xary.proxy-sync.plist (LaunchAgents)
 │  │                 install-sync.sh · check-gpt.command · rollback-sync.command
 │  │                 linux/ — BBR drop-ins · original.conf · revert.sh (server-side, optional)
-│  │                 rollback/ — older generators kept for standalone config rollback (v10 and v11)
+│  │                 rollback/ — v10–v13 files kept for standalone config/panel rollback
 │  ├─ Mac-Codex-check.sh   read-only client-log / HTTPS diagnostic for macOS
 │  └─ build-app.sh   assemble XaryNative.app from source + runtime
 ├─ win/
@@ -505,12 +545,12 @@ xary/
 │  ├─ presets/       client-tcp443.json · client-tcp.json · client-cf.json — candidates the switcher rotates through
 │  │                 cf-seeds.json · cf-edge.json · cf-runtime/client-cf.json — edge pool, cache, verified copy
 │  │                 skydive-relay.json · durable-relay.json · codex-executor-relay.json
-│  ├─ launchers/     部署前检查.cmd · 一键部署.cmd · 连接检查.cmd · 刷新CF入口.cmd · 一键还原.cmd
+│  ├─ launchers/     部署前检查.cmd · 一键部署.cmd · 连接检查.cmd · 双向传输检查.cmd · 上传检查.cmd · 刷新CF入口.cmd · 一键还原.cmd
 │  ├─ policies/      routing-direct.json · deepseek-proxyoverride.reg — "keep this app off the tunnel"
 │  └─ rules/         rules.yaml · rules.json   (policies/ for the v2rayN form)
 ├─ tests/            unittest suite for the macOS generator's edge selection (injected probes, no network)
 ├─ docs/
-│  ├─ architecture.md
+│  ├─ architecture.md · connection-recovery.md
 │  ├─ routing.md
 │  ├─ troubleshooting.md
 │  ├─ rotate-ip.md
@@ -518,7 +558,7 @@ xary/
 │  ├─ desensitization.md
 │  ├─ chatgpt-env-sync.md
 │  ├─ win-voice-network.md
-│  ├─ codex-relay.md · codex-sync-2026-12-30.zh-CN.md · cf-edge.md · windows-cf-2026-12-30-c.zh-CN.md
+│  ├─ codex-relay.md · codex-sync-2026-12-30.zh-CN.md · cf-edge.md · windows-cf-2026-12-30-c.zh-CN.md · windows-duplex-2026-12-31-b.zh-CN.md
 │  ├─ network-2026-12-19.zh-CN.md
 │  ├─ xary-session.md
 │  └─ session-log.zh-CN.md
@@ -570,6 +610,9 @@ that produced zero hits.
       (`docs/codex-relay.md`, `mac/Mac-Codex-check.sh`)
 - [x] Adaptive Cloudflare edge for the WebSocket backup: TLS/WS probing, full-route acceptance,
       cached verified runtime, DNS fallback and one-click refresh (`docs/cf-edge.md`)
+- [x] Connection recovery: burst fast re-check, same-node re-entry, verified backup ranking and
+      post-switch work-traffic audit on macOS; bidirectional transfer-aware failover on Windows
+      (`docs/connection-recovery.md`, `docs/win-unified-setup.md`)
 - [ ] Latency tab that graphs the last 100 probes instead of a single number
 
 ## License

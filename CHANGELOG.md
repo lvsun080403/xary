@@ -1,5 +1,71 @@
 # Changelog
 
+## 2.2.0 — 2026-12-31
+
+### Added — faster macOS recovery
+- Panel watchdog follows newly appended WebSocket reset errors for the active outbound. A fresh
+  burst (at least six `connection reset by peer` rows, logger address/port matched, spanning two
+  distinct seconds within five seconds) schedules an early health probe. It never switches by
+  itself, ignores stale or replayed rows, respects pins/direct mode and the 120 s cooldown. While
+  unhealthy, the first two retries run about 5 s apart; normal cadence remains 15 s.
+- `_find_replacement()` tries the current WebSocket node with a fresh adaptive Cloudflare entrance
+  first. If that still fails, candidates are checked in small isolated batches of at most two for
+  two health rounds on temporary loopback ports. The live core keeps running during trials.
+- Qualified backups are ranked by a single synthetic 64 KiB zero-byte upload to
+  `speed.cloudflare.com` through each probe port. The score is a coarse upload tie-breaker only;
+  it cannot qualify an unhealthy candidate or reject the only one.
+- Work backend responsiveness keeps the current route alive in addition to the regular probe
+  targets. A sleep gap resets observation; commit revalidates process/config snapshots and
+  restores prior files on stop/start failure. Latency refreshes move to a background cache shared
+  with manual refreshes to keep probes and UI responsive.
+- After a real switch, `/api/status` exposes `route_check: "isolated-v2"` and a 90 s `work_health`
+  audit: public Work endpoint reachability plus counts of newly appended local Codex desktop log
+  events (connected/disconnected, history responses, request and heartbeat timeouts). It reads
+  counters, not chat content, does not mark conversations read and does not modify the network.
+- `mac/source/route-test.py`: offline route-recovery scenarios (fast probe, reset-burst window,
+  cooldown, pin/direct suppression, same-node re-entry, commit rollback, score ranking, Work
+  health and log-event filtering). Previous panels are archived under
+  `mac/system/rollback/v12/` and `v13/`; `mac/system/rollback/v14/` is not needed for this release.
+
+### Added — transfer-aware Windows recovery
+- `auto-switch.ps1` on a reachable route runs a fixed bidirectional sample about every 30 minutes:
+  279 KiB (285,696 zero bytes) upload to `speed.cloudflare.com/__up`; 512 KiB download from
+  `/__down`. Upload at ≥ 8 s is slow; download at ≥ 8 s is slow only when the ChatGPT homepage is
+  also ≥ 9 s. Two consecutive slow rounds in the same direction start evaluation; a direction
+  change or healthy sample resets the counter. Normal estimated traffic is about 37 MiB/day.
+- On slow-transfer evaluation, candidates are tried in order another CF entrance → REALITY/TCP
+  2053 → REALITY/TCP 443. Each must pass two isolated health/throughput rounds, still be about
+  30% better than the observed delay (limit `min(6 s, 0.70 × delay)`) on a repeat slow-direction
+  measurement, and remain fresh at commit. Post-switch throughput/exit validation restores the
+  previous route when acceptance fails. Cooldown is 300 s; pins remain authoritative.
+- Manual `双向传输检查.cmd` / compatibility `上传检查.cmd` run `auto-switch.ps1 -UploadCheck`,
+  print both directions and never switch. New root launchers bring the archive to seven entries.
+  `xary-setup.ps1` state moves to `xary-unified-31b.json` and the watchdog state to
+  `auto-route-31b.json`; the setup manifest and trusted pins are refreshed, and existing managed
+  deployments upgrade in place.
+- `docs/connection-recovery.md` (both platforms) and rewritten Windows guides document mechanisms,
+  privacy, operation and limits. Upstream sanitized Windows notes are archived as
+  `docs/windows-duplex-2026-12-31-b.zh-CN.md`.
+
+### Changed / packaging
+- macOS runtime panel, sanitized runtime metadata and v12/v13 rollback copies updated from the v14
+  sanitized snapshot. The only local source change for cross-platform testing guards `os.fchmod`
+  on Windows; POSIX behavior is unchanged.
+- Windows scripts, policies, rules and presets synced from the 2026-12-31-b sanitized build;
+  manifest raw bytes and watchdog self-checks remain exact. Public bundles stay sanitized and
+  Windows `installable: false` still refuses to modify a machine.
+- README/README.zh-CN, macOS and Windows docs, repository roadmap and `VERSION` updated for 2.2.0.
+  Windows repository layout is now represented by `win/launchers`, `win/scripts`, `win/presets`,
+  `win/rules` and `win/policies`; Release archives keep the flat runnable `win\` beside launchers.
+
+### Evidence boundary
+- Repository validation is offline/static: macOS route scenarios on temporary copies, Python
+  compile/syntax and JSON checks, PowerShell AST parsing, shell syntax and packaging/hash audits.
+  No live tunnel, UAC prompt, reboot, Wi-Fi roam, voice session or authenticated chat was exercised
+  while preparing the public repository. Upstream full-build reports describe the field behavior
+  and simulated scenarios; see the two recovery documents for specific observations and caveats.
+  Recovery is not a guarantee of lower model latency or restored media in every third-party app.
+
 ## 2.1.0 — 2026-12-30
 
 ### Added — adaptive Cloudflare edge (Windows + macOS generator)

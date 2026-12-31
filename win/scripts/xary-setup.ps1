@@ -1,4 +1,4 @@
-﻿param([ValidateSet('Install','Check','Undo','Status','Refresh')][string]$Mode='Install')
+﻿param([ValidateSet('Install','Check','Undo','Status','Refresh','Upload')][string]$Mode='Install')
 $ErrorActionPreference='Stop'
 $src=$PSScriptRoot
 if((Split-Path -Leaf $src) -eq '配置'){$src=Join-Path (Split-Path -Parent $src) 'win'}
@@ -9,14 +9,14 @@ $startup=Join-Path $startDir 'Xary守护.lnk'
 $main=Join-Path $d 'auto-switch.ps1'
 $exe=Join-Path $d 'xray.exe'
 $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$stateFile=Join-Path $d 'xary-unified-30c.json'
+$stateFile=Join-Path $d 'xary-unified-31b.json'
 $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
 $helper=Join-Path $src 'xary-hosts.ps1'
 $package=Join-Path $src 'deploy.json'
 $names='cf-edge.ps1','cf-seeds.json','xray.exe','geoip.dat','geosite.dat','client-tcp.json','client-tcp443.json','client-cf.json','skydive-relay.json','durable-relay.json','codex-executor-relay.json','auto-switch.ps1'
 $routes=@('client-tcp.json','client-tcp443.json','client-cf.json')
 $relays=@('skydive-relay.json','durable-relay.json','codex-executor-relay.json')
-$trustedWatch=@('19e746072d4228da4ae5ac42f045cad283f2af65e734f730d9889831ae6576c3','77754B0EEDB518CAC06FED10B3DF12CEEEC061FA4235E742D227EDF4A03D9859','E7C8FB15C558BEFD02A5F2C120B116AC1B1062AAF6D4778F7ECE2168F9D6BECE','0823FDAAFE009B152CACC4A73CAF9E42E03A0E434194351A5CF6EF5BFA3B0556')
+$trustedWatch=@('ff451f48d4165483220851e4ac20be83949aa940a970b609a5207ec1e759cf51','97fbf94d9f7ab798926f3672d6de1e7e7fb12aa05df20edb84c747ec89cf4582','19e746072d4228da4ae5ac42f045cad283f2af65e734f730d9889831ae6576c3','77754B0EEDB518CAC06FED10B3DF12CEEEC061FA4235E742D227EDF4A03D9859','E7C8FB15C558BEFD02A5F2C120B116AC1B1062AAF6D4778F7ECE2168F9D6BECE','0823FDAAFE009B152CACC4A73CAF9E42E03A0E434194351A5CF6EF5BFA3B0556')
 function Get-Digest($file){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}
 function Read-ObjectFile($file){[IO.File]::ReadAllText($file)|ConvertFrom-Json}
 function Get-Source($name){
@@ -29,7 +29,7 @@ function Get-Target($name){
  return (Join-Path $d $name)
 }
 function Test-Payload {
- if((Get-Digest $package) -ne '28f583ac011bb16478b731f41b60604f7523c5a615c7a208eb2ae3f324dde60f'){throw '安装清单已更改，请重新解压完整包。'}
+ if((Get-Digest $package) -ne '24aea33cc67efc8eef6720cc541d7268b304ae1d01a5e0bbd46b29e2e5ad6e29'){throw '安装清单已更改，请重新解压完整包。'}
  $script:catalog=Read-ObjectFile $package
  if(!$catalog.installable){throw '去敏版仅用于审阅。请使用自用完整版安装。'}
  foreach($name in ($names+@('xary-hosts.ps1','cf-edge.json','cf-runtime/client-cf.json'))){
@@ -75,12 +75,25 @@ function Get-Units {
  if(@($units|Where-Object {$_ -in $routes}).Count -gt 1){throw '发现多个主节点'}
  return $units
 }
+function Resolve-BootConfig($name){
+ $normal=Get-Target $name
+ if($name -ne 'client-cf.json'){return $normal}
+ $cache=Join-Path $d 'cf-edge.json'
+ $profilePath=Join-Path $d 'cf-runtime\client-cf.json'
+ if([IO.File]::Exists($cache) -and [IO.File]::Exists($profilePath)){
+  try{
+   $selected=Read-ObjectFile $cache
+   if($selected.proxyVerified -and (Get-Digest $normal) -eq $selected.template -and (Get-Digest $profilePath) -eq $selected.config){return $profilePath}
+  }catch{}
+ }
+ return $normal
+}
 function Start-Unit($name){
  if(@(Get-Unit $name).Count){return}
  if($name -eq 'watch'){
    $p=Start-Process -FilePath $ps -WorkingDirectory $d -WindowStyle Hidden -PassThru -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Watch' -f $main)
  }else{
-   $p=Start-Process -FilePath $exe -WorkingDirectory $d -WindowStyle Hidden -PassThru -ArgumentList ('run -c "{0}"' -f (Get-Target $name))
+   $p=Start-Process -FilePath $exe -WorkingDirectory $d -WindowStyle Hidden -PassThru -ArgumentList ('run -c "{0}"' -f (Resolve-BootConfig $name))
  }
  Start-Sleep -Milliseconds 800
  if($p.HasExited){throw "启动失败或端口冲突 $name"}
@@ -190,7 +203,8 @@ function Install-InitialEdge {
  if([IO.File]::Exists($cache) -or [IO.File]::Exists($cfg)){return}
  $snapshot=Read-ObjectFile (Get-Source 'cf-edge.json')
  $age=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()-$snapshot.ts
- if(!$snapshot.proxyVerified -or $age -lt 0 -or $age -gt 21600){return}
+ if(!$snapshot.proxyVerified -or $age -lt 0){return}
+ # A boot seed is never treated as a fresh benchmark. The watcher checks the live route after launch.
  $folder=Join-Path $d 'cf-runtime'
  [void][IO.Directory]::CreateDirectory($folder)
  if([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected directory'}
@@ -213,11 +227,11 @@ function New-Plan {
  $login=Test-Startup
  $proxy=Get-ProxyState
  Test-Ports
- [pscustomobject]@{version='2026-12-30-c';hadCache=[IO.File]::Exists((Join-Path $d 'cf-edge.json'));hadProfile=[IO.File]::Exists((Join-Path $d 'cf-runtime\client-cf.json'));bits=$bits;created=$add;previous=$prior;backup=$null;originalUnits=$before;hadStartup=$login;proxy=$proxy;desired=(Get-DesiredProxy $proxy)}
+ [pscustomobject]@{version='2026-12-31-b';hadRouteState=[IO.File]::Exists((Join-Path $d 'auto-route-31b.json'));hadCache=[IO.File]::Exists((Join-Path $d 'cf-edge.json'));hadProfile=[IO.File]::Exists((Join-Path $d 'cf-runtime\client-cf.json'));bits=$bits;created=$add;previous=$prior;backup=$null;originalUnits=$before;hadStartup=$login;proxy=$proxy;desired=(Get-DesiredProxy $proxy)}
 }
 function Read-Plan {
  $plan=Read-ObjectFile $stateFile
- if($plan.version -ne '2026-12-30-c' -or $plan.bits -notmatch '^[01]{4}$'){throw '未知还原记录'}
+ if($plan.version -ne '2026-12-31-b' -or $plan.bits -notmatch '^[01]{4}$'){throw '未知还原记录'}
  foreach($item in $plan.created){if($item -notin $names){throw '还原清单异常'}}
  foreach($item in $plan.originalUnits){if($item -notin ($routes+$relays+@('watch'))){throw '还原服务清单异常'}}
  if($plan.previous){
@@ -272,6 +286,8 @@ function Restore-Plan($plan){
   $current=Join-Path $d $n
   if([IO.File]::Exists($current) -and !([IO.File]::GetAttributes((Split-Path $current)) -band [IO.FileAttributes]::ReparsePoint)){[IO.File]::Move($current,(Get-BackupName $current))}
  }
+ $routeState=Join-Path $d 'auto-route-31b.json'
+ if(!$plan.hadRouteState -and [IO.File]::Exists($routeState)){[IO.File]::Move($routeState,(Get-BackupName $routeState))}
  foreach($n in $plan.originalUnits){Start-Unit $n}
  [IO.File]::Move($stateFile,(Get-BackupName $stateFile))
  Write-Host '还原完成。原有映射、登录项和文件保留。新增文件已转为本地备份。' -ForegroundColor Green
@@ -305,7 +321,7 @@ function Install-Plan($plan,[bool]$repeat){
   Install-InitialEdge
   $active=@(Get-Units)
   if(!@($active|Where-Object {$_ -in $routes}).Count){
-    $route='client-tcp.json'
+    $route='client-cf.json'
     $pinFile=Join-Path $d 'auto-pin.json'
     if([IO.File]::Exists($pinFile)){$route='client-'+(Read-ObjectFile $pinFile).id+'.json'}
     Start-Unit $route
@@ -356,6 +372,13 @@ function Show-Health {
 }
 function Invoke-Setup {
  if($Mode -eq 'Status'){Show-Health;return}
+ if($Mode -eq 'Upload'){
+  $measured=& $ps -NoProfile -ExecutionPolicy Bypass -File (Get-Source 'auto-switch.ps1') -UploadCheck
+  if($LASTEXITCODE -ne 0 -or "$measured" -notmatch '^up279KiB=([0-9.]+) down512KiB=([0-9.]+)$'){throw '上传或下载没有得到有效结果，未切换线路。'}
+  if($Matches[2] -eq '99'){throw '下载超时且数据不完整，未切换线路。'}
+  Write-Host ("合成上传 279 KiB 用时 {0} 秒，下载 512 KiB 用时 {1} 秒。未切换线路。" -f $Matches[1],$Matches[2])
+  return
+ }
  if($Mode -eq 'Refresh'){
   if(![IO.File]::Exists($main) -or (Get-Digest $main) -ne $catalog.hashes.'auto-switch.ps1'){throw '请先部署同版守护'}
   & $ps -NoProfile -ExecutionPolicy Bypass -File $main -RefreshEdge

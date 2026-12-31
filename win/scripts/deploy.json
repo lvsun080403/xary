@@ -1,5 +1,5 @@
 {
-  "release": "2026-12-30-c",
+  "release": "2026-12-31-b",
   "installable": false,
   "hashes": {
     "geoip.dat": "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0",
@@ -10,7 +10,7 @@
     "skydive-relay.json": "0fde3adb1a1b3ae95876f929ebd59c528e3684bf6435db214cfd79eac7649b5d",
     "durable-relay.json": "6f32cc7bf08f0a9d02f20d1aedf95c778e884e8d107fcfe251bfa96ca39e8358",
     "codex-executor-relay.json": "e4934f58eba0c7a174835463dc9feaf09ea9a44f8257dc9da4a953de30dff9f3",
-    "auto-switch.ps1": "97fbf94d9f7ab798926f3672d6de1e7e7fb12aa05df20edb84c747ec89cf4582",
+    "auto-switch.ps1": "0405c071b3cf9a1dd31fd186c47d790a8ea7fbbe0219d00651ab1aa5a9f313b5",
     "xary-hosts.ps1": "607b9755f86978bc836f804c43923a906b066fccae11b9d5d880739320d3a165",
     "xray.exe": "accbc95197799903338d59796dff54f79e854cea6cfc87be9c9949211f9a96e6",
     "cf-edge.ps1": "bcb91c506a0ffdc26c5e68380116961e24e86e6900e03e5f147933417470b1ac",
